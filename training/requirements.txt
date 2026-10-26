@@ -1,0 +1,6 @@
+# Training dependencies (laptop).
+# Unpinned placeholders – versions to be pinned once tested.
+numpy
+opencv-python
+torch
+matplotlib

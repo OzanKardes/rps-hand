@@ -1,0 +1,5 @@
+# Raspberry Pi dependencies.
+# Unpinned placeholders – versions to be pinned once tested.
+numpy
+opencv-python
+pyserial
