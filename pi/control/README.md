@@ -1,12 +1,9 @@
-# bela/
+# pi/control/
 
-C++ project for the Bela Gem (Arduino-style API): listens for the
-"rock, paper, scissors, shoot" cadence, runs the game state machine, receives
-the prediction over UART, and drives the servos.
+Game state machine and servo driver. Servos use Pi 5 hardware PWM on GPIO
+(PCA9685 board only if timing proves messy), powered from a separate 5V 3A
+supply with shared ground.
 
 Planned files:
-- `render.cpp` – Bela entry point (setup / render / cleanup)
-- `cadence` – audio cadence detection
 - `state_machine` – idle twitch → listening → shoot → smug → reset
-- `servo` – servo control and hand poses
-- `uart_receive` – read predictions from the Pi
+- `servo` – servo driver and hand poses

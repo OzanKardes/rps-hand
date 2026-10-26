@@ -2,4 +2,7 @@
 # Unpinned placeholders – versions to be pinned once tested.
 numpy
 opencv-python
-pyserial
+sounddevice
+# Servo PWM – keep whichever is chosen:
+gpiozero
+rpi-hardware-pwm
