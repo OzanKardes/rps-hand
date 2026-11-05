@@ -1,0 +1,280 @@
+"""Pi data recorder for the rock-paper-scissors gesture dataset.
+
+Records the PS3 Eye through pi/vision/capture.Camera, so camera settings and
+fps match deployment. An on-screen metronome mimics real play:
+
+    NEXT: <LABEL>  ->  ROCK  ->  PAPER  ->  SCISSORS  ->  SHOOT
+
+The player decides their throw on NEXT, pumps a fist on each beat and throws
+on SHOOT (for idle the hand stays still). Recording runs from LEAD_IN before
+ROCK to TAIL after SHOOT.
+
+Run on the Pi desktop from the repo root, with the pi/ venv active:
+    python tools/record_pi.py --person p01 --reps 30
+"""
+
+import argparse
+import json
+import random
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+# Make pi/ importable so we reuse the deployment camera and audio code.
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "pi"))
+from vision.capture import Camera, get_controls  # noqa: E402
+
+LABELS = ["rock", "paper", "scissors", "idle"]
+CUES = ["ROCK", "PAPER", "SCISSORS", "SHOOT"]
+NEXT_SECONDS = 2.0       # how long "NEXT: <LABEL>" is shown before the metronome
+LEAD_IN = 0.5            # seconds recorded before ROCK
+TAIL = 1.0               # seconds recorded after SHOOT
+PREVIEW_INTERVAL = 1 / 20  # redraw the preview at ~20 Hz so the loop keeps up with the camera
+MIN_BRIGHTNESS = 60
+MIN_FPS = 100
+
+WINDOW = "record_pi"
+FONT = cv2.FONT_HERSHEY_SIMPLEX
+GREEN, WHITE, RED = (0, 255, 0), (255, 255, 255), (0, 0, 255)
+LATENCY_NOTE = ("cue_times are when each cue was sent to the screen; "
+                "display latency over Raspberry Pi Connect is unmeasured")
+
+
+def parse_args():
+    """Read the command-line options."""
+    p = argparse.ArgumentParser(description="Record RPS gesture clips on the Pi.")
+    p.add_argument("--person", required=True, help="participant ID, e.g. p01")
+    p.add_argument("--reps", type=int, default=30, help="clips per label")
+    p.add_argument("--bpm", type=float, default=120, help="metronome speed")
+    p.add_argument("--device", default="/dev/video0", help="camera device")
+    p.add_argument("--out", default=str(REPO / "data" / "raw"), help="output root folder")
+    p.add_argument("--no-audio", action="store_true", help="don't use the mic trigger")
+    return p.parse_args()
+
+
+def confirm_consent(person):
+    """Ask for consent before the camera is opened; exit if it isn't given."""
+    answer = input(f"Does {person} consent to having their hand recorded "
+                   "for this project? (y/n): ")
+    if answer.strip().lower() != "y":
+        print("No consent given - exiting without recording.")
+        sys.exit(0)
+
+
+def start_audio(enabled):
+    """Start the audio Trigger if wanted. If the mic fails, warn and carry on without it."""
+    if not enabled:
+        return None
+    try:
+        from audio.trigger import Trigger  # imported here so a missing mic/library can't stop video
+        trig = Trigger()
+        trig.start()
+        print(f"Audio trigger on device {trig.device}")
+        return trig
+    except Exception as e:  # any audio failure just means "no audio onsets"
+        print(f"WARNING: audio disabled ({e}). Recording video only.")
+        return None
+
+
+def drain(trig):
+    """Return (and remove) all audio onset times queued so far."""
+    onsets = []
+    if trig is not None:
+        while not trig.events.empty():
+            onsets.append(trig.events.get())
+    return onsets
+
+
+def show(frame, text="", lines=(), wait_ms=1):
+    """Show the mirrored preview at 2x with a big word at the top and info lines at the bottom.
+
+    lines is a list of (text, colour), drawn bottom-up. Returns the key pressed.
+    Only the preview is mirrored - saved frames are not.
+    """
+    view = cv2.resize(cv2.flip(frame, 1), None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)
+    if text:
+        # Shrink long words (e.g. "NEXT: SCISSORS") so they fit the window.
+        (w1, _), _ = cv2.getTextSize(text, FONT, 1.0, 5)
+        scale = min(2.5, 0.9 * view.shape[1] / w1)
+        (w, h), _ = cv2.getTextSize(text, FONT, scale, 5)
+        cv2.putText(view, text, ((view.shape[1] - w) // 2, h + 30), FONT, scale, GREEN, 5)
+    for i, (line, colour) in enumerate(lines):
+        cv2.putText(view, line, (15, view.shape[0] - 20 - 30 * i), FONT, 0.7, colour, 2)
+    cv2.imshow(WINDOW, view)
+    return cv2.waitKey(wait_ms) & 0xFF
+
+
+def show_next(cam, label):
+    """Show "NEXT: <LABEL>" for NEXT_SECONDS so the player decides in advance; return its time."""
+    hint = "keep hand still and neutral" if label == "idle" else "decide now - throw on SHOOT"
+    prompt_time = None
+    end = time.monotonic() + NEXT_SECONDS
+    while time.monotonic() < end:
+        show(cam.read()[0], f"NEXT: {label.upper()}", [(hint, WHITE)], wait_ms=30)
+        if prompt_time is None:
+            prompt_time = time.monotonic()
+    return prompt_time
+
+
+def record_round(cam, bpm):
+    """Run the metronome and keep every camera frame from LEAD_IN before ROCK to TAIL after SHOOT.
+
+    The camera thread keeps only the latest frame, so if this loop is ever too
+    slow some frames are skipped. frame_ids let us count them afterwards.
+    """
+    beat = 60.0 / bpm
+    start = time.monotonic()
+    cue_due = [start + LEAD_IN + i * beat for i in range(len(CUES))]  # planned cue times
+    end = cue_due[-1] + TAIL
+
+    frames, stamps, ids, cue_times = [], [], [], []
+    last_id, next_draw = None, 0.0
+    while True:
+        frame, t, last_id = cam.read(newer_than=last_id)
+        if t < start:
+            continue  # frame from before the recording window
+        if t > end:
+            break
+        frames.append(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+        stamps.append(t)
+        ids.append(last_id)
+
+        # Redraw immediately when a new cue is due, otherwise only at ~20 Hz.
+        now = time.monotonic()
+        cues_due = sum(now >= due for due in cue_due)
+        if cues_due > len(cue_times) or now >= next_draw:
+            show(frame, CUES[cues_due - 1] if cues_due else "")
+            shown = time.monotonic()  # just after the frame was handed to the screen
+            while len(cue_times) < cues_due:
+                cue_times.append(shown)
+            next_draw = now + PREVIEW_INTERVAL
+
+    frames = np.stack(frames)
+    stamps = np.array(stamps)
+    return {
+        "frames": frames,
+        "timestamps": stamps,
+        "frame_ids": np.array(ids),
+        "cue_times": np.array(cue_times),
+        "start": start,
+        "end": end,
+        "fps": (len(stamps) - 1) / (stamps[-1] - stamps[0]),
+        "dropped": int(ids[-1] - ids[0] + 1 - len(ids)),
+        "brightness": float(frames.mean()),
+    }
+
+
+def review(cam, clip):
+    """Show the clip's fps and brightness, then wait for SPACE (keep), R (redo) or Q (quit)."""
+    stats = (f"fps {clip['fps']:.0f}  brightness {clip['brightness']:.0f}  "
+             f"dropped {clip['dropped']}  audio onsets {len(clip['audio_onsets'])}")
+    lines = [("SPACE keep   R redo   Q quit", WHITE), (stats, WHITE)]
+    if clip["brightness"] < MIN_BRIGHTNESS:
+        lines.append((f"WARNING: too dark (< {MIN_BRIGHTNESS})", RED))
+    if clip["fps"] < MIN_FPS:
+        lines.append((f"WARNING: low fps (< {MIN_FPS})", RED))
+    for line, _ in lines[1:]:
+        print("  " + line)
+
+    while True:
+        key = show(cam.read()[0], "KEEP?", lines, wait_ms=30)
+        if key == ord(" "):
+            return "keep"
+        if key == ord("r"):
+            return "redo"
+        if key in (ord("q"), 27):
+            return "quit"
+
+
+def next_index(folder, label):
+    """Return the next free clip number for this label, so reruns never overwrite."""
+    taken = [int(p.stem.split("_")[-1]) for p in folder.glob(f"{label}_*.npz")]
+    return max(taken, default=-1) + 1
+
+
+def save_clip(folder, args, label, clip, prompt_time, controls):
+    """Write the clip to <label>_<NNN>.npz and append a line to meta.jsonl."""
+    index = next_index(folder, label)
+    np.savez_compressed(folder / f"{label}_{index:03d}.npz",
+                        frames=clip["frames"], timestamps=clip["timestamps"],
+                        frame_ids=clip["frame_ids"], cue_times=clip["cue_times"],
+                        audio_onsets=np.array(clip["audio_onsets"], dtype=float))
+    n, h, w = clip["frames"].shape
+    meta = {
+        "person": args.person,
+        "label": label,
+        "index": index,
+        "bpm": args.bpm,
+        "fps": round(clip["fps"], 2),
+        "n_frames": n,
+        "dropped_frames": clip["dropped"],
+        "mean_brightness": round(clip["brightness"], 1),
+        "resolution": [w, h],
+        "camera_controls": controls,
+        "prompt_time": prompt_time,  # when "NEXT: <LABEL>" first appeared
+        "record_start": clip["start"],
+        "record_end": clip["end"],
+        "cue_times": dict(zip(CUES, clip["cue_times"].tolist())),
+        "audio_onsets": clip["audio_onsets"],
+        "clock": "time.monotonic",
+        "date": datetime.now().isoformat(timespec="seconds"),
+        "note": LATENCY_NOTE,
+    }
+    with open(folder / "meta.jsonl", "a") as f:
+        f.write(json.dumps(meta) + "\n")
+
+
+def main():
+    """Consent, open camera (and mic), then run all rounds."""
+    args = parse_args()
+    confirm_consent(args.person)
+    folder = Path(args.out) / args.person
+    folder.mkdir(parents=True, exist_ok=True)
+
+    with Camera(device=args.device) as cam:
+        # Record the controls the camera actually reports, not just what we asked for.
+        try:
+            controls = get_controls(args.device, list(cam.controls))
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            print(f"WARNING: could not read camera controls back ({e}); saving requested values.")
+            controls = dict(cam.controls)
+        print(f"Camera controls: {controls}")
+
+        trig = start_audio(not args.no_audio)
+        rounds = LABELS * args.reps
+        random.shuffle(rounds)
+        done = 0
+        try:
+            while done < len(rounds):
+                label = rounds[done]
+                prompt_time = show_next(cam, label)
+                drain(trig)  # forget any onsets from before this clip
+                clip = record_round(cam, args.bpm)
+                clip["audio_onsets"] = [t for t in drain(trig)
+                                        if clip["start"] <= t <= clip["end"]]
+                choice = review(cam, clip)
+                if choice == "quit":
+                    break
+                if choice == "keep":
+                    save_clip(folder, args, label, clip, prompt_time, controls)
+                    done += 1
+                    print(f"[{done}/{len(rounds)}] saved {label}")
+                else:
+                    # Redo: reshuffle the remaining rounds so the redone label isn't predictable.
+                    rest = rounds[done:]
+                    random.shuffle(rest)
+                    rounds[done:] = rest
+        finally:
+            if trig is not None:
+                trig.stop()
+            cv2.destroyAllWindows()
+
+
+if __name__ == "__main__":
+    main()

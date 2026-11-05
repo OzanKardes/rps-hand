@@ -1,5 +1,9 @@
 """Record a rock-paper-scissors gesture dataset from the laptop webcam.
 
+NOTE: this is the laptop prototype. For the real dataset use
+tools/record_pi.py, which records on the Pi with the PS3 Eye, the deployment
+camera settings and a play-like ROCK/PAPER/SCISSORS/SHOOT metronome.
+
 Each round shows a countdown, beeps, prompts "THROW <LABEL>" and records a
 fixed 1.5 s window of 320x240 greyscale frames with per-frame timestamps.
 
