@@ -35,8 +35,10 @@ def get_controls(device, names):
     """Read controls back with v4l2-ctl; returns {name: value} as ints."""
     out = subprocess.run(["v4l2-ctl", "-d", device, f"--get-ctrl={','.join(names)}"],
                          check=True, capture_output=True, text=True).stdout
-    # Output looks like "exposure: 30" (one per line).
-    return {k.strip(): int(v) for k, v in (line.split(":") for line in out.splitlines())}
+    # Output looks like "exposure: 30" or, for menu controls,
+    # "power_line_frequency: 1 (50 Hz)" - so keep only the first token.
+    return {k.strip(): int(v.split()[0])
+            for k, v in (line.split(":", 1) for line in out.splitlines())}
 
 
 class Camera:
