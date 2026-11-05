@@ -32,3 +32,18 @@ data/**
 !data/README.md
 !data/sample/
 !data/sample/**
+
+# Environment files / secrets
+.env
+.env.*
+
+# Other caches and OS files
+.mypy_cache/
+.ruff_cache/
+Thumbs.db
+
+# More model weights and large media
+*.pth
+*.ckpt
+*.h5
+*.wav

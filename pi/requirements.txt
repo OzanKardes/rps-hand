@@ -1,7 +1,14 @@
 # Raspberry Pi dependencies.
 # Unpinned placeholders – versions to be pinned once tested.
+#
+# OpenCV is NOT installed with pip on the Pi: use the apt package
+#   sudo apt install python3-opencv
+# inside a venv created with --system-site-packages. The opencv-python pip
+# wheel would clash with it.
+#
+# sounddevice needs PortAudio on the Pi:
+#   sudo apt install libportaudio2
 numpy
-opencv-python
 sounddevice
 # Servo PWM – keep whichever is chosen:
 gpiozero
