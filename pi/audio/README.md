@@ -13,7 +13,9 @@ Files:
 Needs `libportaudio2` (`sudo apt install libportaudio2`). From the `pi/` folder
 with the venv active:
 
-    python audio/trigger.py
+    python audio/trigger.py                      # defaults: --ratio 4 --refractory 1
+    python audio/trigger.py --ratio 6 --refractory 0.8
 
 Prints the RMS level, noise floor and threshold twice a second, and
-`TRIGGER at <t>` on each detection. Clap or say "shoot" to tune `ratio`.
+`TRIGGER at <t>` on each detection. Clap or say "shoot" and adjust `--ratio` (higher = less sensitive) and
+`--refractory` (seconds ignored after each trigger).

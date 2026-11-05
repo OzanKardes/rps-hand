@@ -4,9 +4,10 @@ Detects a loud onset (a clap, or "shoot!") by comparing the energy of each
 short audio block to an adaptive background noise floor.
 
 Test on the Pi (from the pi/ folder, venv active):
-    python audio/trigger.py
+    python audio/trigger.py --ratio 4 --refractory 1
 """
 
+import argparse
 import queue
 import time
 
@@ -104,7 +105,15 @@ class Trigger:
 
 if __name__ == "__main__":
     # Tuning test: clap or say "shoot" and watch the levels.
-    with Trigger(on_trigger=lambda t: print(f"TRIGGER at {t:.3f}")) as trig:
+    parser = argparse.ArgumentParser(description="Tune the audio onset trigger.")
+    parser.add_argument("--ratio", type=float, default=4.0,
+                        help="fire when RMS > ratio * noise floor (default 4.0)")
+    parser.add_argument("--refractory", type=float, default=1.0,
+                        help="seconds to ignore after a trigger (default 1.0)")
+    args = parser.parse_args()
+
+    with Trigger(on_trigger=lambda t: print(f"TRIGGER at {t:.3f}"),
+                 ratio=args.ratio, refractory=args.refractory) as trig:
         print(f"Listening on device {trig.device} "
               f"({sd.query_devices(trig.device)['name']}), {trig.channels} ch. Ctrl+C to stop.")
         try:
