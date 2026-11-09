@@ -3,11 +3,13 @@
 Records the PS3 Eye through pi/vision/capture.Camera, so camera settings and
 fps match deployment. An on-screen metronome mimics real play:
 
-    NEXT: <LABEL>  ->  ROCK  ->  PAPER  ->  SCISSORS  ->  SHOOT
+    DO: <LABEL>  ->  GET READY 3, 2, 1  ->  ROCK  ->  PAPER  ->  SCISSORS  ->  SHOOT
 
-The player decides their throw on NEXT, pumps a fist on each beat and throws
-on SHOOT (for idle the hand stays still). Recording runs from LEAD_IN before
-ROCK to TAIL after SHOOT.
+DO tells the player what to throw and the count-in sets the beat, at the same
+tempo as the rhythm. The player then pumps a fist on each beat and throws on
+SHOOT (for idle the hand stays still). The gesture name stays small in a corner
+from the count-in onwards. Recording runs from LEAD_IN before ROCK to TAIL after
+SHOOT, so the last count-in beat can fall inside the recording.
 
 Run on the Pi desktop from the repo root, with the pi/ venv active:
     python tools/record_pi.py --person p01 --reps 30
@@ -28,11 +30,12 @@ import numpy as np
 # Make pi/ importable so we reuse the deployment camera and audio code.
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "pi"))
-from vision.capture import Camera, get_controls  # noqa: E402
+from vision.capture import Camera, DEFAULT_CONTROLS, get_controls  # noqa: E402
 
 LABELS = ["rock", "paper", "scissors", "idle"]
 CUES = ["ROCK", "PAPER", "SCISSORS", "SHOOT"]
-NEXT_SECONDS = 2.0       # how long "NEXT: <LABEL>" is shown before the metronome
+COUNT_IN = ["GET READY 3", "GET READY 2", "GET READY 1"]  # one per beat, before ROCK
+DO_SECONDS = 2.0         # how long "DO: <LABEL>" is shown before the count-in
 LEAD_IN = 0.5            # seconds recorded before ROCK
 TAIL = 1.0               # seconds recorded after SHOOT
 PREVIEW_INTERVAL = 1 / 20  # redraw the preview at ~20 Hz so the loop keeps up with the camera
@@ -41,7 +44,7 @@ MIN_FPS = 100
 
 WINDOW = "record_pi"
 FONT = cv2.FONT_HERSHEY_SIMPLEX
-GREEN, WHITE, RED = (0, 255, 0), (255, 255, 255), (0, 0, 255)
+GREEN, WHITE, RED, BLACK = (0, 255, 0), (255, 255, 255), (0, 0, 255), (0, 0, 0)
 LATENCY_NOTE = ("cue_times are when each cue was sent to the screen; "
                 "display latency over Raspberry Pi Connect is unmeasured")
 
@@ -53,6 +56,9 @@ def parse_args():
     p.add_argument("--reps", type=int, default=30, help="clips per label")
     p.add_argument("--bpm", type=float, default=120, help="metronome speed")
     p.add_argument("--device", default="/dev/video0", help="camera device")
+    p.add_argument("--gain", type=int, default=DEFAULT_CONTROLS["gain"], help="camera gain")
+    p.add_argument("--exposure", type=int, default=DEFAULT_CONTROLS["exposure"],
+                   help="camera exposure")
     p.add_argument("--out", default=str(REPO / "data" / "raw"), help="output root folder")
     p.add_argument("--no-audio", action="store_true", help="don't use the mic trigger")
     return p.parse_args()
@@ -99,60 +105,67 @@ def show(frame, text="", lines=(), wait_ms=1):
     """
     view = cv2.resize(cv2.flip(frame, 1), None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)
     if text:
-        # Shrink long words (e.g. "NEXT: SCISSORS") so they fit the window.
+        # Shrink long words (e.g. "DO: SCISSORS") so they fit the window.
         (w1, _), _ = cv2.getTextSize(text, FONT, 1.0, 5)
         scale = min(2.5, 0.9 * view.shape[1] / w1)
         (w, h), _ = cv2.getTextSize(text, FONT, scale, 5)
-        cv2.putText(view, text, ((view.shape[1] - w) // 2, h + 30), FONT, scale, GREEN, 5)
+        origin = ((view.shape[1] - w) // 2, h + 30)
+        cv2.putText(view, text, origin, FONT, scale, BLACK, 11)  # outline, for any background
+        cv2.putText(view, text, origin, FONT, scale, GREEN, 5)
     for i, (line, colour) in enumerate(lines):
-        cv2.putText(view, line, (15, view.shape[0] - 20 - 30 * i), FONT, 0.7, colour, 2)
+        origin = (15, view.shape[0] - 20 - 30 * i)
+        cv2.putText(view, line, origin, FONT, 0.7, BLACK, 5)
+        cv2.putText(view, line, origin, FONT, 0.7, colour, 2)
     cv2.imshow(WINDOW, view)
     return cv2.waitKey(wait_ms) & 0xFF
 
 
-def show_next(cam, label):
-    """Show "NEXT: <LABEL>" for NEXT_SECONDS so the player decides in advance; return its time."""
-    hint = "keep hand still and neutral" if label == "idle" else "decide now - throw on SHOOT"
+def show_prompt(cam, label):
+    """Show "DO: <LABEL>" for DO_SECONDS, before the count-in; return when it first appeared."""
+    lines = [("keep hand still and neutral", WHITE)] if label == "idle" else []
     prompt_time = None
-    end = time.monotonic() + NEXT_SECONDS
+    end = time.monotonic() + DO_SECONDS
     while time.monotonic() < end:
-        show(cam.read()[0], f"NEXT: {label.upper()}", [(hint, WHITE)], wait_ms=30)
+        show(cam.read()[0], f"DO: {label.upper()}", lines, wait_ms=30)
         if prompt_time is None:
             prompt_time = time.monotonic()
     return prompt_time
 
 
-def record_round(cam, bpm):
-    """Run the metronome and keep every camera frame from LEAD_IN before ROCK to TAIL after SHOOT.
+def record_round(cam, bpm, label):
+    """Run the count-in and metronome; keep all frames from LEAD_IN before ROCK to TAIL after SHOOT.
 
     The camera thread keeps only the latest frame, so if this loop is ever too
     slow some frames are skipped. frame_ids let us count them afterwards.
     """
     beat = 60.0 / bpm
-    start = time.monotonic()
-    cue_due = [start + LEAD_IN + i * beat for i in range(len(CUES))]  # planned cue times
-    end = cue_due[-1] + TAIL
+    steps = COUNT_IN + CUES  # the big word on each beat
+    count_start = time.monotonic()
+    step_due = [count_start + i * beat for i in range(len(steps))]  # planned times
+    start = step_due[len(COUNT_IN)] - LEAD_IN  # ROCK's planned time minus LEAD_IN
+    end = step_due[-1] + TAIL
+    corner = [(label.upper(), WHITE)]
 
     frames, stamps, ids, cue_times = [], [], [], []
-    last_id, next_draw = None, 0.0
+    last_id, next_draw, steps_drawn = None, 0.0, 0
     while True:
         frame, t, last_id = cam.read(newer_than=last_id)
-        if t < start:
-            continue  # frame from before the recording window
         if t > end:
             break
-        frames.append(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
-        stamps.append(t)
-        ids.append(last_id)
+        if t >= start:  # earlier count-in frames are only shown, not kept
+            frames.append(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+            stamps.append(t)
+            ids.append(last_id)
 
-        # Redraw immediately when a new cue is due, otherwise only at ~20 Hz.
+        # Redraw immediately when a new step is due, otherwise only at ~20 Hz.
         now = time.monotonic()
-        cues_due = sum(now >= due for due in cue_due)
-        if cues_due > len(cue_times) or now >= next_draw:
-            show(frame, CUES[cues_due - 1] if cues_due else "")
+        steps_due = sum(now >= due for due in step_due)
+        if steps_due > steps_drawn or now >= next_draw:
+            show(frame, steps[steps_due - 1], corner)
             shown = time.monotonic()  # just after the frame was handed to the screen
-            while len(cue_times) < cues_due:
+            while len(cue_times) < steps_due - len(COUNT_IN):  # count-in beats aren't cues
                 cue_times.append(shown)
+            steps_drawn = steps_due
             next_draw = now + PREVIEW_INTERVAL
 
     frames = np.stack(frames)
@@ -206,6 +219,7 @@ def save_clip(folder, args, label, clip, prompt_time, controls):
                         frame_ids=clip["frame_ids"], cue_times=clip["cue_times"],
                         audio_onsets=np.array(clip["audio_onsets"], dtype=float))
     n, h, w = clip["frames"].shape
+    cue_times = dict(zip(CUES, clip["cue_times"].tolist()))
     meta = {
         "person": args.person,
         "label": label,
@@ -217,10 +231,11 @@ def save_clip(folder, args, label, clip, prompt_time, controls):
         "mean_brightness": round(clip["brightness"], 1),
         "resolution": [w, h],
         "camera_controls": controls,
-        "prompt_time": prompt_time,  # when "NEXT: <LABEL>" first appeared
+        "prompt_time": prompt_time,  # when "DO: <LABEL>" first appeared
         "record_start": clip["start"],
         "record_end": clip["end"],
-        "cue_times": dict(zip(CUES, clip["cue_times"].tolist())),
+        "shoot_time": cue_times.get("SHOOT"),  # align clips on this, not on prompt_time
+        "cue_times": cue_times,
         "audio_onsets": clip["audio_onsets"],
         "clock": "time.monotonic",
         "date": datetime.now().isoformat(timespec="seconds"),
@@ -237,7 +252,9 @@ def main():
     folder = Path(args.out) / args.person
     folder.mkdir(parents=True, exist_ok=True)
 
-    with Camera(device=args.device) as cam:
+    # Camera applies these after opening the device; dict() keeps the auto-modes-off-first order.
+    requested = dict(DEFAULT_CONTROLS, gain=args.gain, exposure=args.exposure)
+    with Camera(device=args.device, controls=requested) as cam:
         # Record the controls the camera actually reports, not just what we asked for.
         try:
             controls = get_controls(args.device, list(cam.controls))
@@ -245,6 +262,7 @@ def main():
             print(f"WARNING: could not read camera controls back ({e}); saving requested values.")
             controls = dict(cam.controls)
         print(f"Camera controls: {controls}")
+        print(f"Applied gain={controls['gain']} exposure={controls['exposure']}")
 
         trig = start_audio(not args.no_audio)
         rounds = LABELS * args.reps
@@ -253,9 +271,9 @@ def main():
         try:
             while done < len(rounds):
                 label = rounds[done]
-                prompt_time = show_next(cam, label)
+                prompt_time = show_prompt(cam, label)
                 drain(trig)  # forget any onsets from before this clip
-                clip = record_round(cam, args.bpm)
+                clip = record_round(cam, args.bpm, label)
                 clip["audio_onsets"] = [t for t in drain(trig)
                                         if clip["start"] <= t <= clip["end"]]
                 choice = review(cam, clip)

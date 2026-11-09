@@ -17,12 +17,18 @@ pi/ venv active:
 
     python tools/record_pi.py --person p01                # 30 clips per label, 120 bpm
     python tools/record_pi.py --person p01 --reps 10 --bpm 100 --no-audio
+    python tools/record_pi.py --person p01 --gain 30 --exposure 40   # defaults: 20, 30
 
-Each round: `NEXT: <LABEL>` (decide your throw) → ROCK, PAPER, SCISSORS, SHOOT
-on successive beats (pump your fist, throw on SHOOT; for idle keep the hand
-still). Then SPACE keep, R redo, Q quit. Clips under 100 fps or brightness 60
-are flagged.
+Each round: `DO: <LABEL>` for 2 s → `GET READY` 3, 2, 1 → ROCK, PAPER, SCISSORS,
+SHOOT, all on successive beats (pump your fist, throw on SHOOT; for idle keep
+the hand still). The gesture name stays small in a corner after the DO prompt.
+Then SPACE keep, R redo, Q quit. Clips under 100 fps or brightness 60 are flagged.
 
 Output: `data/raw/<person>/<label>_<NNN>.npz` with `frames` (N×240×320 uint8
 greyscale), `timestamps`, `frame_ids`, `cue_times`, `audio_onsets` (all
 `time.monotonic`), plus one line per clip in `data/raw/<person>/meta.jsonl`.
+
+To line up clips recorded with different cue timings, align on the SHOOT cue:
+`cue_times["SHOOT"]` in every clip's metadata, also stored as `shoot_time` in
+clips recorded since the count-in was added. `prompt_time` is not comparable
+between the two, because the gap from the prompt to ROCK changed.
