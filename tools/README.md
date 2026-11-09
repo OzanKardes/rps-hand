@@ -22,7 +22,12 @@ pi/ venv active:
 Each round: `DO: <LABEL>` for 2 s → `GET READY` 3, 2, 1 → ROCK, PAPER, SCISSORS,
 SHOOT, all on successive beats (pump your fist, throw on SHOOT; for idle keep
 the hand still). The gesture name stays small in a corner after the DO prompt.
-Then SPACE keep, R redo, Q quit. Clips under 100 fps or brightness 60 are flagged.
+
+After each take the review screen loops a 0.25x replay from 0.7 s before to 0.4 s
+after SHOOT, pausing briefly on the frame closest to the SHOOT cue (red border).
+K keeps the clip (nothing is saved before this), R discards it and records the
+same label again, SPACE restarts the replay, Q quits. Clips under 100 fps or
+brightness 60 are flagged, and the number of redone takes is printed at the end.
 
 Output: `data/raw/<person>/<label>_<NNN>.npz` with `frames` (N×240×320 uint8
 greyscale), `timestamps`, `frame_ids`, `cue_times`, `audio_onsets` (all

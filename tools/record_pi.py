@@ -39,6 +39,10 @@ DO_SECONDS = 2.0         # how long "DO: <LABEL>" is shown before the count-in
 LEAD_IN = 0.5            # seconds recorded before ROCK
 TAIL = 1.0               # seconds recorded after SHOOT
 PREVIEW_INTERVAL = 1 / 20  # redraw the preview at ~20 Hz so the loop keeps up with the camera
+REPLAY_BEFORE = 0.7      # seconds replayed before the SHOOT cue
+REPLAY_AFTER = 0.4       # seconds replayed after the SHOOT cue
+REPLAY_SPEED = 0.25      # 0.25 = four times slower than real time
+MARK_HOLD = 0.5          # seconds the replay pauses on the SHOOT frame, so it can't be missed
 MIN_BRIGHTNESS = 60
 MIN_FPS = 100
 
@@ -183,26 +187,72 @@ def record_round(cam, bpm, label):
     }
 
 
-def review(cam, clip):
-    """Show the clip's fps and brightness, then wait for SPACE (keep), R (redo) or Q (quit)."""
+def replay_range(clip):
+    """Return frame indices (first, last, mark) to replay; mark is the frame closest to SHOOT."""
+    stamps = clip["timestamps"]
+    # If the SHOOT cue was never drawn (a long stall), fall back on its planned time.
+    shoot_drawn = len(clip["cue_times"]) == len(CUES)
+    shoot = clip["cue_times"][-1] if shoot_drawn else clip["end"] - TAIL
+    mark = int(np.argmin(np.abs(stamps - shoot)))
+    first = min(int(np.searchsorted(stamps, shoot - REPLAY_BEFORE)), mark)
+    last = max(int(np.searchsorted(stamps, shoot + REPLAY_AFTER, side="right")) - 1, mark)
+    return first, last, mark
+
+
+def replay_index(stamps, first, mark, elapsed):
+    """Return the frame due after elapsed real seconds of replay, holding on mark for MARK_HOLD.
+
+    Frames are chosen from their timestamps, so the speed stays right even if
+    drawing is too slow to show every frame.
+    """
+    reach_mark = (stamps[mark] - stamps[first]) / REPLAY_SPEED  # real seconds until the SHOOT frame
+    if reach_mark <= elapsed < reach_mark + MARK_HOLD:
+        return mark
+    if elapsed >= reach_mark + MARK_HOLD:
+        elapsed -= MARK_HOLD  # the hold isn't part of the clip's own time
+    return int(np.searchsorted(stamps, stamps[first] + elapsed * REPLAY_SPEED, side="right")) - 1
+
+
+def review(clip, label):
+    """Loop a slow replay around SHOOT until K (keep), R (redo) or Q (quit); SPACE restarts it."""
     stats = (f"fps {clip['fps']:.0f}  brightness {clip['brightness']:.0f}  "
              f"dropped {clip['dropped']}  audio onsets {len(clip['audio_onsets'])}")
-    lines = [("SPACE keep   R redo   Q quit", WHITE), (stats, WHITE)]
+    lines = [("K keep   R redo   SPACE replay   Q quit", WHITE), (stats, WHITE)]
     if clip["brightness"] < MIN_BRIGHTNESS:
         lines.append((f"WARNING: too dark (< {MIN_BRIGHTNESS})", RED))
     if clip["fps"] < MIN_FPS:
         lines.append((f"WARNING: low fps (< {MIN_FPS})", RED))
+    if len(clip["cue_times"]) < len(CUES):
+        lines.append(("WARNING: SHOOT cue not shown - marker is its planned time", RED))
     for line, _ in lines[1:]:
         print("  " + line)
 
+    stamps = clip["timestamps"]
+    first, last, mark = replay_range(clip)
+    loop_seconds = (stamps[last] - stamps[first]) / REPLAY_SPEED + MARK_HOLD
+    play_start = time.monotonic()
     while True:
-        key = show(cam.read()[0], "KEEP?", lines, wait_ms=30)
-        if key == ord(" "):
+        elapsed = time.monotonic() - play_start
+        if elapsed >= loop_seconds:  # reached the end: loop back to the start
+            play_start, elapsed = time.monotonic(), 0.0
+        i = replay_index(stamps, first, mark, elapsed)
+
+        # Saved frames are greyscale; draw on a colour copy so the clip itself stays untouched.
+        view = cv2.cvtColor(clip["frames"][i], cv2.COLOR_GRAY2BGR)
+        frame_lines = lines
+        if i == mark:  # the SHOOT marker: a red border and a line of text
+            cv2.rectangle(view, (0, 0), (view.shape[1] - 1, view.shape[0] - 1), RED, 4)
+            frame_lines = lines + [("SHOOT cue on this frame", RED)]
+
+        key = show(view, f"DO: {label.upper()}", frame_lines, wait_ms=30)
+        if key in (ord("k"), ord("K")):
             return "keep"
-        if key == ord("r"):
+        if key in (ord("r"), ord("R")):
             return "redo"
-        if key in (ord("q"), 27):
+        if key in (ord("q"), ord("Q"), 27):
             return "quit"
+        if key == ord(" "):  # replay once more, from the start
+            play_start = time.monotonic()
 
 
 def next_index(folder, label):
@@ -267,7 +317,7 @@ def main():
         trig = start_audio(not args.no_audio)
         rounds = LABELS * args.reps
         random.shuffle(rounds)
-        done = 0
+        done, redone = 0, 0
         try:
             while done < len(rounds):
                 label = rounds[done]
@@ -276,22 +326,20 @@ def main():
                 clip = record_round(cam, args.bpm, label)
                 clip["audio_onsets"] = [t for t in drain(trig)
                                         if clip["start"] <= t <= clip["end"]]
-                choice = review(cam, clip)
+                choice = review(clip, label)
                 if choice == "quit":
                     break
-                if choice == "keep":
+                if choice == "keep":  # the only place a clip is written to disk
                     save_clip(folder, args, label, clip, prompt_time, controls)
                     done += 1
                     print(f"[{done}/{len(rounds)}] saved {label}")
                 else:
-                    # Redo: reshuffle the remaining rounds so the redone label isn't predictable.
-                    rest = rounds[done:]
-                    random.shuffle(rest)
-                    rounds[done:] = rest
+                    redone += 1  # done hasn't moved, so the same label is recorded again
         finally:
             if trig is not None:
                 trig.stop()
             cv2.destroyAllWindows()
+            print(f"Takes redone for {args.person}: {redone}")
 
 
 if __name__ == "__main__":
