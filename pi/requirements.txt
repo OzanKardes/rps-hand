@@ -8,6 +8,8 @@
 #
 # sounddevice needs PortAudio on the Pi:
 #   sudo apt install libportaudio2
+# The voice trigger (audio/cadence.py) needs only these two; --record and
+# --file use Python's built-in wave module.
 numpy
 sounddevice
 # Servo PWM – keep whichever is chosen:

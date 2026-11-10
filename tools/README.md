@@ -7,6 +7,10 @@ Files:
   (via `pi/vision/capture.Camera`) and an on-screen ROCK / PAPER / SCISSORS /
   SHOOT metronome; optional mic onsets via `pi/audio/trigger.Trigger`
 - `record.py` – laptop-webcam prototype of the recorder (not for the real dataset)
+- `eye_av_test.py` – checks whether the PS3 Eye's video (full fps) and mic can
+  run together over USB: video only, audio only, then both, logging camera fps,
+  audio blocks and overflows each second to `results/eye_av_test_<date>.csv`.
+  Run `python tools/eye_av_test.py` (or `--seconds 30`) from the repo root.
 - `labelling` (planned) – label / check recorded clips
 - `latency` (planned) – measure end-to-end latency (camera → prediction → servo)
 
