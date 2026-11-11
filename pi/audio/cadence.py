@@ -75,7 +75,8 @@ HARMONIC_PEAK_DB = 6.0     #   HARMONIC_PEAK_DB above the spectrum halfway betwe
 HARMONIC_LAST = 8          # the same harmonics are checked for every pitch, low or high
 VOICE_NFFT = 2048          # FFT size for that check (~8 Hz resolution)
 
-MIN_GAP_MS = 150           # shortest gap between beats while the tempo is unknown
+MIN_GAP_MS = 200           # shortest gap between beats, at any tempo (laptop tests: fewer
+                           # second syllables counted; the fastest real words were 270 ms apart)
 GAP_FRACTION = 0.6         # once known, ignore onsets sooner than this x the beat gap
 RESET_MS = 1500            # forget the count if nobody chants for this long
 TIMING_TOL = 0.4           # SHOOT must land within this x the beat gap of its predicted time
