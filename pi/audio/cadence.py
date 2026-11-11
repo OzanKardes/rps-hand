@@ -85,6 +85,9 @@ BEATS_BEFORE_SHOOT = 3     # rock, paper, scissors
 PRE_ROLL_FRAMES = 15       # frames before a beat's onset checked for its "sh" (the "sh"
                            # of "shoot" comes 120-160 ms before its vowel)
 SH_MIN_FRAMES = 2          # strict check: "sh"-like frames needed, and more than "s"-like
+SH_STRONG_FRAMES = 8       # an on-time 4th beat after this many "sh"-like frames (and more
+RELAXED_HARMONICS_MIN = 2  # than "s"-like) needs only this many harmonics: the "sh" vouches
+                           # for it when the "oo" is short or weak
 S_CLEAR_MIN = 3            # --soft-sh: reject only if this many "s"-like frames outnumber "sh"
 ZCR_MIN = 0.25             # zero crossings per sample (vowels ~0.05-0.15, "sh" ~0.3+)
 SH_LOW_HZ = 2000           # "sh" has most of its energy between SH_LOW_HZ...
@@ -273,12 +276,29 @@ class ShootDetector:
         elif len(c["frames"]) >= self.beat_frames:
             chunk = np.concatenate([f[1] for f in c["frames"][:self.voice_frames]])
             voiced, share, harmonics = self.voice.check(chunk, self.background)
+            if not voiced and self._strong_sh_shoot(c):
+                voiced = share >= VOICE_SHARE_MIN and harmonics >= RELAXED_HARMONICS_MIN
             if voiced:
                 self.candidate = None
                 self._beat(c, detected_at=frame[0] + FRAME_MS / 1000)
             else:
                 self._drop_candidate(f"not voiced ({share:.0%} above {LOW_SPLIT_HZ} Hz, "
                                      f"{harmonics} harmonics)")
+
+    def _strong_sh_shoot(self, c):
+        """Is this possible beat an on-time 4th beat with a strong "sh" just before it?"""
+        if len(self.beats) != BEATS_BEFORE_SHOOT or not self._on_time(c["frames"][0][0]):
+            return False
+        sh_times, n_s, _ = self._hiss(c["pre"])
+        return len(sh_times) >= SH_STRONG_FRAMES and len(sh_times) > n_s
+
+    def _hiss(self, frames):
+        """Times of the "sh"-like frames, the number of "s"-like ones, and all frame kinds."""
+        # Only frames clearly above the background say anything about the hiss.
+        loud = [(t, x) for t, x, e, _ in frames if e >= self.noise * RELEASE_RATIO]
+        kinds = [(t,) + frame_kind(x, self.window, self.freqs) for t, x in loud]
+        sh_times = [k[0] for k in kinds if k[1] == "sh"]
+        return sh_times, sum(k[1] == "s" for k in kinds), kinds
 
     def _drop_candidate(self, reason):
         """Turn down a possible beat; report it if it would have been SHOOT."""
@@ -322,11 +342,8 @@ class ShootDetector:
     def _check_shoot(self, frames, strict, detected_at):
         """Decide SHOOT from the hiss around an on-time beat; fire on_shoot or on_reject."""
         onset = self.beats[-1]
-        # Only frames clearly above the background say anything about the hiss.
-        loud = [(t, x) for t, x, e, _ in frames if e >= self.noise * RELEASE_RATIO]
-        kinds = [(t,) + frame_kind(x, self.window, self.freqs) for t, x in loud]
-        sh_times = [k[0] for k in kinds if k[1] == "sh"]
-        n_sh, n_s = len(sh_times), sum(k[1] == "s" for k in kinds)
+        sh_times, n_s, kinds = self._hiss(frames)
+        n_sh = len(sh_times)
         if strict:
             ok = n_sh >= SH_MIN_FRAMES and n_sh > n_s
         else:
@@ -344,7 +361,7 @@ class ShootDetector:
         else:
             features = ""
         what = "not sh" if strict else "clearly s"
-        self.on_reject(onset, f"{what} ({n_sh} sh-like, {n_s} s-like of {len(loud)} loud "
+        self.on_reject(onset, f"{what} ({n_sh} sh-like, {n_s} s-like of {len(kinds)} loud "
                               f"frames{features})")
         # Keep the last 3 beats, so the next on-time beat can be SHOOT.
         self.beats = self.beats[-BEATS_BEFORE_SHOOT:]

@@ -11,6 +11,10 @@ Files:
   run together over USB: video only, audio only, then both, logging camera fps,
   audio blocks and overflows each second to `results/eye_av_test_<date>.csv`.
   Run `python tools/eye_av_test.py` (or `--seconds 30`) from the repo root.
+- `score_all.py` – scores `pi/audio/cadence.py` on the labelled laptop clips
+  in `data/laptop_audio/p00/` (soft and strict): real shoots caught, false
+  SHOOTs, false beats. `--set MIN_GAP_MS=200` tries a threshold without editing
+  the file; `--cadence old.py` scores another version
 - `labelling` (planned) – label / check recorded clips
 - `latency` (planned) – measure end-to-end latency (camera → prediction → servo)
 

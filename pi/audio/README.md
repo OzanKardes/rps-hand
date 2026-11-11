@@ -39,7 +39,9 @@ How beats and SHOOT are decided:
 - After 3 beats, a 4th beat on time is SHOOT if the hiss before it sounds like
   "sh", so a wrong 4th word such as "paper" doesn't fire. `--soft-sh` lets
   timing decide and only turns SHOOT down for a clear "s"; on the laptop tests
-  it also fired on "paper" as the 4th word.
+  it also fired on "paper" as the 4th word. An on-time 4th beat with a long
+  "sh" before it (8+ frames) only needs 2 harmonics, so a short or weak "oo"
+  still counts.
 - SHOOT is confirmed about 80 ms after the vowel of "shoot" starts (about
   200 ms after its "sh" starts); the reported time is the start of the "sh".
 
@@ -47,6 +49,8 @@ How beats and SHOOT are decided:
 missed (always with the strict "sh" check): it is off by default until it has
 been checked on recordings. The thresholds are at the top of `cadence.py`;
 they were tuned on laptop-mic clips, so check them on the PS3 Eye.
+`python tools/score_all.py` scores every labelled laptop clip in both modes
+(`--set NAME=VALUE` to try a threshold).
 
 ## Test the trigger
 
