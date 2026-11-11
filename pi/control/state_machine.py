@@ -1,0 +1,297 @@
+"""The game: a state machine driven by audio events and a timer.
+
+    IDLE -> LISTENING -> ARMED -> THROWING -> RESULT -> IDLE
+
+    IDLE       waiting, the hand in its idle pose (config.idle_pose)
+    LISTENING  beat 1 or 2 heard: pump along
+    ARMED      beat 3 heard, so SHOOT is predicted: read vision every poll_ms and let
+               the decision policy (decision.py) choose when to commit
+    THROWING   hand.throw() sent; waiting for SHOOT to be confirmed
+    RESULT     thrown and SHOOT confirmed: hold the throw, log the round, then IDLE
+
+An abort - no SHOOT in time, a wrong 4th word, or the chant starting again - goes
+from ARMED or THROWING straight back to IDLE. Every transition and every
+fallback is logged.
+
+Audio events are the tuples from audio/cadence.py, timed with time.monotonic():
+    ("beat", t, n, predicted_shoot), ("shoot", t, detected_at), ("reject", t, reason)
+
+run() at the bottom is the main loop, with the safety net: whatever happens, the
+hand ends with safe_stop().
+"""
+
+import signal
+import threading
+
+from clock import Clock
+from config import CONFIG
+from control.decision import BEATS, problem_with
+from control.round_log import Round
+
+IDLE, LISTENING, ARMED, THROWING, RESULT = "IDLE", "LISTENING", "ARMED", "THROWING", "RESULT"
+
+
+class Game:
+    """Feed it audio events with handle() and call tick() at least every poll_ms."""
+
+    def __init__(self, hand, vision, policy, log, config=CONFIG, clock=None):
+        self.hand, self.vision, self.policy, self.log = hand, vision, policy, log
+        self.cfg = config
+        self.clock = clock or Clock()
+        self.state = IDLE
+        self.round = None          # the Round in play, from beat 3 until it is logged
+        self.rounds_played = 0
+        self.last_beat = None      # when the last beat arrived (for the LISTENING timeout)
+        self.throw_at = None       # when the committed move will be thrown
+        self.result_until = None   # when RESULT ends
+        self.transitions = []      # (time, old state, new state), for the tests
+
+    def start(self):
+        """Put the hand in its idle pose (hand.start() has left it at REST)."""
+        if self.cfg.idle_pose == "ready":
+            self.hand.ready_pose()
+
+    def wait_s(self):
+        """How long the main loop may wait for audio before calling tick() again."""
+        return self.cfg.poll_ms / 1000 if self.round else 0.02
+
+    # ------------------------------------------------------------ audio events
+    def handle(self, event):
+        """One audio event from audio/sources.py."""
+        kind = event[0]
+        if kind == "beat":
+            self._on_beat(*event[1:])
+        elif kind == "shoot":
+            self._on_shoot(*event[1:])
+        elif kind == "reject":
+            self._on_reject(*event[1:])
+
+    def _on_beat(self, t, n, predicted):
+        expected = "" if predicted is None else f", SHOOT expected at {self.log.rel(predicted)}"
+        self.log.say("AUDIO", f"beat {n} (started {self.log.rel(t)}){expected}")
+        if self.state in (ARMED, THROWING):
+            if n == 4:
+                self.round.vowel = t  # the 4th word, on time: SHOOT or a reject follows
+                return
+            self._abort("chant_restarted", f"beat {n} while waiting for SHOOT: "
+                                           "the chant started again")
+            # ...and carry on below, counting this beat in a new round
+        if self.state == RESULT:
+            self.log.say("IGNORE", f"beat {n}: still showing the last result")
+            return
+        if n > 3:
+            self.log.say("IGNORE", f"beat {n} outside a round")
+            return
+        self.last_beat = self.clock.now()
+        if self.state == IDLE and self.cfg.idle_pose == "rest":
+            self.hand.ready_pose()  # wake up from REST; the pumping starts on the next beat
+        elif n in self.cfg.pump_on_beats:
+            self.hand.pump()
+        if n == 3:
+            self._arm(predicted)
+        elif self.state == IDLE:
+            self._to(LISTENING, f"beat {n}")
+
+    def _on_shoot(self, t, detected_at):
+        self.log.say("AUDIO", f"SHOOT confirmed (its 'sh' started {self.log.rel(t)})")
+        r = self.round
+        if r is None:
+            self.log.say("IGNORE", "SHOOT before beat 3, so no SHOOT time was predicted")
+            return
+        if self.state == RESULT or r.confirmed is not None:
+            self.log.say("IGNORE", "a second SHOOT in this round (double trigger)")
+            return
+        r.sh, r.confirmed = t, detected_at
+        self.policy.shoot_confirmed(detected_at)
+        if self.state == THROWING:
+            self._show_result("SHOOT confirmed")
+
+    def _on_reject(self, _t, reason):
+        self.log.say("AUDIO", f"not SHOOT: {reason}")
+        r = self.round
+        if self.state in (ARMED, THROWING) and r.vowel is not None and r.confirmed is None:
+            self._abort("wrong_word", "the 4th word was not 'shoot'")
+
+    # ------------------------------------------------------------------ timer
+    def tick(self):
+        """Run the timers: vision polling, the throw, timeouts, the end of RESULT."""
+        now = self.clock.now()
+        if self.state == LISTENING and now - self.last_beat > self.cfg.listen_timeout_ms / 1000:
+            self._to(IDLE, "the chant stopped before beat 3")
+        r = self.round
+        if r is None:
+            return
+        self._poll_vision(now)
+        if self.state == ARMED and self.throw_at is not None and now >= self.throw_at:
+            self._throw()
+        if (self.state in (ARMED, THROWING) and r.confirmed is None
+                and now > r.pred + self.cfg.shoot_timeout_ms / 1000):
+            self._abort("no_shoot", f"no SHOOT within {self.cfg.shoot_timeout_ms:.0f} ms "
+                                    "of the predicted time")
+        elif self.state == RESULT and now >= self.result_until:
+            self._to(IDLE, "round over")
+            self._go_idle_pose()
+            self._close_round(r.result or "unclear")
+
+    def _poll_vision(self, now):
+        """Read the camera every poll_ms until the result is judged."""
+        r = self.round
+        judge_at = self._judge_time()
+        if judge_at is not None and now >= judge_at:
+            if not r.human_throw:
+                self._judge(now)
+            return
+        decision = self.policy.update(now, self.vision.latest())
+        if r.first_readable is None and self.policy.first_readable is not None:
+            r.first_readable = self.policy.first_readable
+            r.readable_label = self.policy.first_readable_label
+            self.log.say("VISION", f"throw readable: {r.readable_label} "
+                                   f"(frame captured {self.log.rel(r.first_readable)})")
+        if decision is not None:
+            self._commit(decision)
+
+    # ------------------------------------------------------------ the round
+    def _arm(self, pred):
+        """Beat 3: SHOOT is predicted, so start deciding.
+
+        The one place a round starts. A later tempo-leading mode (the hand's pump
+        sets the pace) would call this with its own known SHOOT time.
+        """
+        self.rounds_played += 1
+        self.round = Round(self.rounds_played, self.policy.name, pred)
+        self.throw_at = None
+        self.policy.start_round(pred)
+        self._to(ARMED, f"beat 3, SHOOT predicted at {self.log.rel(pred)}")
+
+    def _commit(self, d):
+        """The policy has chosen: throw now, or wait so the hand doesn't land early."""
+        r = self.round
+        r.decision = d
+        move_s = self.hand.estimated_move_time_s(d.move)
+        self.throw_at = max(d.t, r.pred + self.cfg.land_offset_ms / 1000 - move_s)
+        seen = (f"{d.reading.label} {d.reading.confidence:.2f}, "
+                f"{(d.t - d.reading.t_capture) * 1000:.0f} ms old" if d.reading else "no reading")
+        fallback = f", fallback because: {d.fallback}" if d.fallback else ""
+        wait = (f"; waiting {(self.throw_at - d.t) * 1000:.0f} ms so the hand lands at SHOOT"
+                if self.throw_at > d.t else "")
+        self.log.say("DECIDE", f"{d.how} ({seen}) -> {d.move}{fallback}{wait}")
+        if self.throw_at <= d.t:
+            self._throw()
+
+    def _throw(self):
+        r = self.round
+        now = self.clock.now()
+        self.hand.throw(r.decision.move)
+        r.throw_sent = now
+        r.est_finish = now + self.hand.estimated_move_time_s(r.decision.move)
+        self.throw_at = None
+        self._to(THROWING, f"throw({r.decision.move}), est. finish {self.log.rel(r.est_finish)}")
+        if r.confirmed is not None:
+            self._show_result("SHOOT already confirmed")
+
+    def _show_result(self, why):
+        now = self.clock.now()
+        self.result_until = max(now, self.round.est_finish) + self.cfg.result_hold_ms / 1000
+        self._to(RESULT, why)
+
+    def _judge_time(self):
+        """When to judge the result: judge_after_ms after the hand finishes or SHOOT
+        is confirmed, whichever is later, so both hands are out. None until then."""
+        r = self.round
+        if r.est_finish is None or r.confirmed is None:
+            return None
+        return max(r.est_finish, r.confirmed) + self.cfg.judge_after_ms / 1000
+
+    def _judge(self, now):
+        """What did the human throw, as the camera sees it now, and did we win?"""
+        r = self.round
+        reading = self.vision.latest()
+        problem = problem_with(reading, now, self.cfg)
+        if problem:
+            r.human_throw, r.result = f"unclear ({problem})", "unclear"
+        else:
+            human, ours = reading.label, r.decision.move
+            r.human_throw = f"{human} {reading.confidence:.2f}"
+            r.result = "win" if BEATS[human] == ours else "draw" if human == ours else "lose"
+        self.log.say("JUDGE", f"the human shows {r.human_throw}; we threw {r.decision.move}"
+                              f" -> {r.result}")
+
+    def _abort(self, outcome, why):
+        """End the round early: the hand goes back to its idle pose."""
+        self.log.say("ABORT", why)
+        self._to(IDLE, outcome)
+        self._go_idle_pose()
+        self._close_round(outcome)
+
+    def interrupt(self, why):
+        """Ctrl+C or an error: log the round in play as interrupted. (run() then
+        calls hand.safe_stop(); no other hand command is sent from here.)"""
+        if self.round is not None:
+            self.round.note = why
+            self._close_round("interrupted")
+
+    def _go_idle_pose(self):
+        if self.cfg.idle_pose == "ready":
+            self.hand.ready_pose()
+        else:
+            self.hand.reset()
+
+    def _close_round(self, outcome):
+        self.round.outcome = outcome
+        self.log.write(self.round)
+        self.round = None
+        self.throw_at = None
+
+    def _to(self, state, why):
+        self.log.say("STATE", f"{self.state} -> {state} ({why})")
+        self.transitions.append((self.clock.now(), self.state, state))
+        self.state = state
+
+
+def run(game, audio, hand, vision, log):
+    """The main loop: start the parts, feed audio events to the game, and stop
+    everything safely whatever happens. It ends on Ctrl+C, on an error (raised
+    again once the hand is safe), or when a recording has ended and the last
+    round is over."""
+    audio_ended = False
+    try:
+        hand.start()
+        game.start()
+        vision.start()
+        audio.start()
+        log.say("READY", "say 'rock, paper, scissors, shoot' (Ctrl+C to stop)")
+        while not (audio_ended and game.round is None):
+            event = audio.get(timeout=game.wait_s())
+            if event is not None and event[0] == "end":
+                audio_ended = True
+                log.say("AUDIO", "end of the recording")
+            elif event is not None:
+                game.handle(event)
+            game.tick()
+    except KeyboardInterrupt:
+        log.say("STOP", "Ctrl+C")
+        game.interrupt("Ctrl+C")
+    except Exception as e:
+        log.say("ERROR", f"{type(e).__name__}: {e}")
+        game.interrupt(f"error: {type(e).__name__}")
+        raise
+    finally:
+        stop_safely(hand, vision, audio, log)
+
+
+def stop_safely(hand, vision, audio, log):
+    """hand.safe_stop() first - a second Ctrl+C can't interrupt it - then the rest.
+    A failing step is logged and the next one still runs."""
+    in_main_thread = threading.current_thread() is threading.main_thread()
+    old_handler = signal.signal(signal.SIGINT, signal.SIG_IGN) if in_main_thread else None
+    try:
+        for name, step in (("hand.safe_stop", hand.safe_stop), ("vision.stop", vision.stop),
+                           ("audio.stop", audio.stop)):
+            try:
+                step()
+            except Exception as e:
+                log.say("ERROR", f"{name}() failed: {type(e).__name__}: {e}")
+    finally:
+        if in_main_thread:
+            signal.signal(signal.SIGINT, old_handler or signal.default_int_handler)
+        log.close()

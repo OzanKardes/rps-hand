@@ -1,0 +1,239 @@
+"""The game's state machine, driven by scripted audio events and scripted vision.
+
+The default chant (tests/helpers.chant): beats at 1.0, 1.5, 2.0 s, SHOOT
+predicted at 2.5 s (its "sh" at 2.35 s), confirmed at 2.58 s. The scripted human
+pumps a fist (seen as rock) from 0.9 s and forms their throw around SHOOT.
+FakeHand throw times: rock 0.20 s, paper 0.25 s, scissors 0.30 s.
+"""
+
+import unittest
+
+from config import GESTURES
+from control.state_machine import ARMED, IDLE, LISTENING, RESULT, THROWING
+from tests.helpers import chant, first_time, hand_commands, make_game, play
+
+FIST = (0.9, "rock", 0.95)  # the pumping fist, from just before beat 1
+
+
+def states(g):
+    return [(old, new) for _, old, new in g.game.transitions]
+
+
+class NormalRound(unittest.TestCase):
+    def setUp(self):
+        items, self.pred, self.confirmed = chant()
+        self.g = make_game([FIST, (self.pred + 0.03, "paper", 0.9)], items)
+        play(self.g)
+        self.r = self.g.log.rounds[0]
+
+    def test_goes_through_every_state(self):
+        self.assertEqual(states(self.g), [(IDLE, LISTENING), (LISTENING, ARMED),
+                                          (ARMED, THROWING), (THROWING, RESULT), (RESULT, IDLE)])
+
+    def test_hand_pumps_then_throws_the_winning_move(self):
+        self.assertEqual(hand_commands(self.g),
+                         ["start", "ready_pose", "pump", "pump", "pump", "throw(scissors)",
+                          "ready_pose", "safe_stop", "release"])
+        self.assertEqual(self.r.outcome, "win")
+
+    def test_commits_once_the_throw_is_held(self):
+        d = self.r.decision
+        self.assertEqual(d.how, "paper on 3 frames in a row")
+        self.assertGreater(d.t, self.pred + 0.03)        # not before the paper existed
+        self.assertLess(d.t, self.pred + 0.08)           # 3 frames at 120 fps + latency
+        self.assertEqual(first_time(self.g, "throw(scissors)"), d.t)  # thrown at once
+
+    def test_timing_log_row(self):
+        r, vowel, sh = self.r, self.pred, self.pred - 0.15
+        row = self.g.log.row(r)
+        self.assertEqual(len(self.g.log.rounds), 1)
+        self.assertEqual(row["move"], "scissors")
+        self.assertEqual(row["readable_gesture"], "paper")
+        self.assertEqual(row["readable_after_vowel_ms"], round((r.first_readable - vowel) * 1000))
+        self.assertEqual(row["finish_after_sh_ms"], round((r.est_finish - sh) * 1000))
+        self.assertEqual(row["finish_after_vowel_ms"], round((r.est_finish - vowel) * 1000))
+        self.assertEqual(row["confirmed_s"], round(self.confirmed, 3))
+        self.assertEqual(row["fallback"], "")
+
+
+class ThePumpingFist(unittest.TestCase):
+    """A fist before SHOOT is the pump, not a throw: it must not trigger 'paper'."""
+
+    def test_pumping_fist_does_not_cause_an_early_paper(self):
+        items, pred, _ = chant()
+        g = make_game([FIST, (pred + 0.03, "scissors", 0.9)], items)
+        play(g)
+        r = g.log.rounds[0]
+        self.assertNotIn("throw(paper)", hand_commands(g))
+        self.assertEqual(r.decision.move, "rock")        # it waited for the real throw
+        self.assertGreater(r.decision.t, pred + 0.03)
+        self.assertEqual(r.outcome, "win")
+
+    def test_fist_counts_as_rock_only_after_shoot(self):
+        items, pred, confirmed = chant()
+        g = make_game([FIST], items)                     # the fist stays: they throw rock
+        play(g)
+        r = g.log.rounds[0]
+        self.assertEqual(r.decision.move, "paper")
+        self.assertEqual(r.decision.how, "rock on 12 frames in a row")
+        self.assertGreaterEqual(r.first_readable, confirmed)
+        self.assertGreaterEqual(first_time(g, "throw(paper)"), confirmed + 11 / 120)
+
+    def test_fist_still_closed_just_after_shoot_is_not_rock_yet(self):
+        """Every throw starts as a fist: a slow paper, ~90 ms after SHOOT, still wins."""
+        items, pred, confirmed = chant()
+        g = make_game([FIST, (confirmed + 0.09, "paper", 0.9)], items)
+        play(g)
+        self.assertEqual(g.log.rounds[0].decision.move, "scissors")
+
+    def test_fixed_policy_reads_the_pump_and_loses(self):
+        """The first design, for comparison: at pred - 300 ms it only sees the fist."""
+        items, pred, _ = chant()
+        g = make_game([FIST, (pred + 0.03, "scissors", 0.9)], items, policy="fixed")
+        play(g)
+        r = g.log.rounds[0]
+        self.assertEqual(r.decision.move, "paper")
+        self.assertAlmostEqual(r.decision.t, pred - 0.30, delta=0.006)
+        self.assertEqual(r.outcome, "lose")
+
+
+class Timing(unittest.TestCase):
+    def test_early_throw_waits_so_the_hand_lands_at_shoot(self):
+        items, pred, _ = chant()
+        g = make_game([FIST, (pred - 0.35, "paper", 0.9)], items)  # shows paper early
+        play(g)
+        r = g.log.rounds[0]
+        self.assertLess(r.decision.t, pred - 0.30)
+        self.assertAlmostEqual(r.throw_sent, pred - 0.30, delta=0.006)  # 0.30 s move
+        self.assertGreaterEqual(r.est_finish, pred)
+
+    def test_late_thrower_is_committed_at_the_deadline(self):
+        items, pred, _ = chant()
+        blurred = (pred, "none", 0.6)                    # mid-throw the model can't tell
+        g = make_game([FIST, blurred, (pred + 0.18, "paper", 0.9)], items)  # 20 ms before
+        play(g)
+        r = g.log.rounds[0]
+        self.assertEqual(r.decision.how, "deadline: paper")
+        self.assertEqual(r.decision.move, "scissors")
+        self.assertAlmostEqual(r.decision.t, pred + 0.20, delta=0.006)
+
+
+class VisionFallbacks(unittest.TestCase):
+    """Unusable readings at the deadline: the random fallback move, and why."""
+
+    def check_fallback(self, script, reason_start):
+        items, pred, _ = chant()
+        g = make_game(script, items)
+        play(g)
+        d = g.log.rounds[0].decision
+        self.assertEqual(d.how, "deadline: fallback")
+        self.assertTrue(d.fallback.startswith(reason_start), d.fallback)
+        self.assertIn(d.move, GESTURES)
+        self.assertAlmostEqual(d.t, pred + 0.20, delta=0.006)
+        return g
+
+    def test_stale_vision(self):
+        g = self.check_fallback([FIST, (2.30, "freeze", 0.9)], "stale")
+        self.assertIn("unclear (stale", g.log.rounds[0].human_throw)
+
+    def test_low_confidence(self):
+        self.check_fallback([FIST, (2.53, "scissors", 0.45)], "low confidence (0.45)")
+
+    def test_none_gesture(self):
+        self.check_fallback([FIST, (2.53, "none", 0.95)], "no gesture seen")
+
+
+class Aborts(unittest.TestCase):
+    def test_no_shoot(self):
+        items, _, _ = chant(fourth=None)
+        g = make_game([FIST], items)
+        play(g)
+        r = g.log.rounds[0]
+        self.assertEqual(r.outcome, "no_shoot")
+        self.assertEqual(states(g)[-1], (THROWING, IDLE))  # thrown at the deadline, then aborted
+        self.assertEqual(hand_commands(g)[-3:], ["ready_pose", "safe_stop", "release"])
+
+    def test_wrong_fourth_word(self):
+        items, pred, _ = chant(fourth="paper")
+        g = make_game([FIST, (pred + 0.03, "paper", 0.9)], items)
+        play(g)
+        r = g.log.rounds[0]
+        self.assertEqual(r.outcome, "wrong_word")
+        self.assertEqual(states(g)[-1][1], IDLE)
+        self.assertEqual(hand_commands(g)[-3:], ["ready_pose", "safe_stop", "release"])
+
+    def test_chant_restarted(self):
+        items, pred, _ = chant(fourth=None)
+        items.append((pred + 0.19, ("beat", pred + 0.10, 1, None)))  # a new beat 1
+        g = make_game([FIST], items)
+        play(g)
+        self.assertEqual(g.log.rounds[0].outcome, "chant_restarted")
+        self.assertIsNone(g.log.rounds[0].decision)                  # before the deadline
+        self.assertEqual(states(g)[-2:], [(ARMED, IDLE), (IDLE, LISTENING)])
+
+    def test_chant_stops_before_beat_3(self):
+        items, _, _ = chant(fourth=None)
+        quiet = (4.0, ("reject", 3.9, "not a beat: too short (30 ms)"))  # keeps it running
+        g = make_game([FIST], items[:2] + [quiet])                   # beats 1 and 2 only
+        play(g)
+        self.assertEqual(states(g), [(IDLE, LISTENING), (LISTENING, IDLE)])
+        self.assertEqual(g.log.rounds, [])
+
+
+class StrayTriggers(unittest.TestCase):
+    def test_shoot_without_beats_is_ignored(self):
+        g = make_game([FIST], [(1.0, ("shoot", 0.85, 1.0))])
+        play(g)
+        self.assertEqual(g.log.rounds, [])
+        self.assertFalse(any(c.startswith("throw") for c in hand_commands(g)))
+        self.assertTrue(any("IGNORE" in line and "before beat 3" in line for line in g.lines))
+
+    def test_double_trigger_is_ignored(self):
+        items, _, confirmed = chant()
+        items.append((confirmed + 0.10, ("shoot", confirmed - 0.05, confirmed + 0.10)))
+        g = make_game([FIST, (2.53, "paper", 0.9)], items)
+        play(g)
+        self.assertEqual(len(g.log.rounds), 1)
+        self.assertEqual(sum(c.startswith("throw") for c in hand_commands(g)), 1)
+        self.assertTrue(any("double trigger" in line for line in g.lines))
+
+
+class Safety(unittest.TestCase):
+    def test_ctrl_c_mid_throw(self):
+        items, pred, _ = chant()
+        items.append((pred + 0.15, KeyboardInterrupt()))
+        g = make_game([FIST, (pred + 0.03, "paper", 0.9)], items)
+        play(g)                                                      # must not raise
+        thrown = first_time(g, "throw(scissors)")
+        self.assertTrue(thrown < pred + 0.15 < thrown + 0.30)        # Ctrl+C came mid-throw
+        self.assertEqual(hand_commands(g)[-2:], ["safe_stop", "release"])
+        self.assertFalse(g.hand.is_moving())
+        self.assertEqual(g.hand.target, "REST")
+        self.assertEqual(g.log.rounds[0].outcome, "interrupted")
+
+    def test_error_still_stops_the_hand_safely(self):
+        items, _, _ = chant()
+        g = make_game([FIST], items)
+
+        def broken_camera():
+            raise RuntimeError("camera unplugged")
+        g.vision.latest = broken_camera
+        with self.assertRaises(RuntimeError):
+            play(g)
+        self.assertEqual(hand_commands(g)[-2:], ["safe_stop", "release"])
+        self.assertFalse(g.hand.is_moving())
+        self.assertEqual(g.log.rounds[0].note, "error: RuntimeError")
+
+
+class IdlePose(unittest.TestCase):
+    def test_rest_between_rounds(self):
+        items, pred, _ = chant()
+        g = make_game([FIST, (pred + 0.03, "paper", 0.9)], items, idle_pose="rest")
+        play(g)
+        self.assertEqual(hand_commands(g),
+                         ["start", "ready_pose", "pump", "pump", "throw(scissors)", "reset",
+                          "safe_stop", "release"])
+
+
+if __name__ == "__main__":
+    unittest.main()

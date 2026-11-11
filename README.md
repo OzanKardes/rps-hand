@@ -22,7 +22,7 @@ Everything runs in Python on a Raspberry Pi 5. Training happens offline on a lap
 │        └──────────┬─────────────┘                         │
 │                   ▼                                       │
 │  control/  state machine:                                 │
-│            idle twitch → listening → shoot → smug → reset │
+│            idle → listening → armed → throwing → result   │
 │            servo driver (hardware PWM on GPIO)            │
 └───────────────────┬───────────────────────────────────────┘
         ▲           │ PWM
@@ -45,7 +45,8 @@ proves messy.
 |--------------|------------------------------------------------------|
 | `pi/vision/` | Capture, preprocessing, inference                    |
 | `pi/audio/`  | Cadence / onset detection                            |
-| `pi/control/`| State machine, servo driver                          |
+| `pi/control/`| State machine, decision policies, hand interface     |
+| `pi/tests/`  | Unit and contract tests                              |
 | `training/`  | Dataset loader, model, train/eval, export            |
 | `tools/`     | Data logger, labelling, latency measurement          |
 | `data/`      | Raw data (gitignored except `data/sample/`)          |
@@ -59,4 +60,59 @@ TODO
 
 ## How to run
 
-TODO
+The game runs fully on a laptop with fake parts. From the repo root, with the
+venv active:
+
+    # replay a recording in real time, with a scripted human (fake vision, fake hand)
+    python pi/main.py --audio file data/laptop_audio/p00/voice_20261111-190512.wav --vision-mode scripted
+
+    # live mic; press r/p/s around SHOOT
+    python pi/main.py --vision-mode keyboard
+
+    # the first, fixed-time decision, for comparison
+    python pi/main.py --audio file data/laptop_audio/p00/voice_20261111-190512.wav --vision-mode scripted --policy fixed
+
+    # on the Pi, once the real parts are written
+    python pi/main.py --vision real --hand real
+
+| Flag | Choices | Default |
+|---|---|---|
+| `--vision` | `fake`, `real` | `fake` |
+| `--vision-mode` | `random`, `keyboard`, `scripted` (FakeVision) | `random` |
+| `--vision-script` | CSV for scripted mode | the demo script for the clip above |
+| `--hand` | `fake`, `real` | `fake` |
+| `--audio` | `live` (PS3 Eye mic, else the default mic), or `file PATH` | `live` |
+| `--policy` | `hold` (read the throw as it forms), `fixed` | `hold` |
+
+It prints every event (beats, state changes, decisions, hand commands), a summary
+per round, and writes `results/game_<date>.csv` (columns in
+`pi/control/README.md`). Ctrl+C stops it safely. All settings are in
+`pi/config.py`.
+
+Tests, no mic, camera or hand needed (from `pi/`):
+
+    cd pi
+    python -m unittest -v
+
+## Swapping in a real part
+
+`main.py` never changes: each real part is one file plus one flag.
+
+1. **Write the class.** The hand is `RealHand` in `pi/control/real_hand.py`
+   (spec: "Hand interface spec" in `pi/control/README.md`); vision is
+   `RealVision` in `pi/vision/real_vision.py` (steps in its docstring). Both
+   files already exist as stubs; replace each `NotImplementedError` by
+   following its TODO. Keep the constructor argument-free.
+2. **Pass the contract tests on the Pi**, from `pi/`. They are the same tests
+   the fakes pass:
+
+       RPS_REAL_HAND=1 python -m unittest tests.test_hand_contract -v      # the hand WILL move
+       RPS_REAL_VISION=1 python -m unittest tests.test_vision_contract -v
+
+3. **Try it with the other part still fake**, e.g.
+   `python pi/main.py --hand real --audio file <clip.wav> --vision-mode scripted`,
+   and check the timing log.
+4. **Set the timing.** For the hand, measure `estimated_move_time_s()`. For vision,
+   measure when gestures become readable (`tools/README.md`, "gesture_onset")
+   and set `hold_frames`, `rock_hold_frames` and `deadline_ms` in `pi/config.py`.
+5. **Play** with `--hand real` / `--vision real`.

@@ -13,6 +13,10 @@ Files:
   `("reject", t, reason)` on `listener.events`, timed with `time.monotonic()`
   like the camera. `trigger.py` stays as the simple onset detector used by
   `tools/record_pi.py`.
+- `sources.py` – the audio events for the game (`pi/main.py --audio`):
+  `LiveAudio` wraps `cadence.Listener`; `FileAudio` replays a WAV through
+  `ShootDetector` at real-time pace, so events arrive when they would live (a
+  beat ~90 ms after it starts). Both give the same tuples, with `get(timeout)`.
 
 ## Test the voice trigger
 

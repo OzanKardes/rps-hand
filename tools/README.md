@@ -17,6 +17,17 @@ Files:
   the file; `--cadence old.py` scores another version
 - `labelling` (planned) – label / check recorded clips
 - `latency` (planned) – measure end-to-end latency (camera → prediction → servo)
+- `gesture_onset` (planned, **TODO – sets the game's decision timing**) – from
+  the `record_pi.py` clips, measure how many ms after the on-screen SHOOT
+  (`cue_times["SHOOT"]`) each gesture becomes recognisable: the first frame
+  from which the model (or hand labelling, before the model exists) reads the
+  right label and keeps reading it. Report the spread per label and person.
+  For rock, the fist is there all along, so measure when the pump stops (the
+  hand stops moving down) instead. This sets `hold_frames`, `rock_hold_frames`
+  and `deadline_ms` in `pi/config.py`: the deadline should cover most throws,
+  and rock's hold should be longer than the time a fist takes to open into
+  paper or scissors. Note the SHOOT cue is when the screen was told to show
+  it; the game's clock is the voice, whose vowel lands near the cue.
 
 ## Recording on the Pi
 

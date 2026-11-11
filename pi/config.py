@@ -1,0 +1,87 @@
+"""Every game setting in one place.
+
+Times are in ms unless the name ends in _s. "pred" is the SHOOT time predicted
+at beat 3: the start of the vowel of "shoot" (its "sh" starts ~150 ms earlier).
+
+Not here: the audio thresholds (top of audio/cadence.py) and the servo angles
+(top of control/real_hand.py), which calibrate those parts rather than the game.
+
+main.py uses CONFIG. The tests make their own with a few fields changed, e.g.
+Config(stale_ms=50).
+"""
+
+from dataclasses import dataclass, field
+
+GESTURES = ("rock", "paper", "scissors")
+
+
+@dataclass(frozen=True)
+class Config:
+    """The game settings; see each comment."""
+
+    # --- When to commit to a move (control/decision.py) ------------------------
+    # "hold": read the throw as it forms (default). "fixed": read vision once at
+    # pred + fixed_offset_ms (the first design, kept for comparison).
+    policy: str = "hold"
+    # hold: commit once paper or scissors is seen on this many frames in a row.
+    hold_frames: int = 3
+    # hold: rock needs a longer run (~100 ms at 120 fps), counted only on frames
+    # captured after SHOOT. Every throw starts as a fist, so only the fist staying
+    # closed says it's rock.
+    rock_hold_frames: int = 12
+    # hold: commit by pred + this at the latest, on the latest reading.
+    deadline_ms: float = 200
+    # TODO: set hold_frames, rock_hold_frames and deadline_ms from the record_pi.py
+    # training clips: how many ms after the on-screen SHOOT does each gesture become
+    # recognisable? (tools/README.md, "gesture_onset"). These are placeholders until then.
+
+    # fixed: when to read vision, relative to pred (negative = before).
+    fixed_offset_ms: float = -300
+    # Read vision.latest() this often while deciding (about every camera frame).
+    poll_ms: float = 5
+    # The hand never finishes before pred + this: an early commit waits before
+    # throwing, a late one throws at once.
+    land_offset_ms: float = 0
+
+    # --- Is a vision reading usable? -----------------------------------------------
+    stale_ms: float = 100           # older than this is stale (a frame comes every ~7 ms)
+    min_confidence: float = 0.6     # below this the reading is too unsure to act on
+    fallback_move: str = "random"   # when nothing usable was seen: "random" or a gesture
+
+    # --- Round flow ------------------------------------------------------------------
+    # Abort if SHOOT isn't confirmed by pred + this. cadence.py accepts a 4th beat
+    # up to 0.4 beats late, then confirms it ~90 ms later.
+    shoot_timeout_ms: float = 400
+    listen_timeout_ms: float = 2000  # back to IDLE if the chant stops before beat 3
+    pump_on_beats: tuple = (1, 2, 3)  # hand.pump() on these beats
+    result_hold_ms: float = 1000    # hold the throw this long after the hand finishes
+    # Win/lose is judged on the human's gesture this long after the hand finishes
+    # (or after SHOOT, if later), when both hands are out.
+    judge_after_ms: float = 300
+    # Between rounds: "ready" (fist up, via ready_pose()) or "rest" (relaxed, via
+    # reset(); then ready_pose() on beat 1).
+    idle_pose: str = "ready"
+
+    # --- Fake parts ------------------------------------------------------------------
+    fake_move_s: dict = field(default_factory=lambda: {"rock": 0.20, "paper": 0.25,
+                                                       "scissors": 0.30})  # throw times
+    fake_pump_s: float = 0.25       # FakeHand: one pump stroke
+    fake_pose_s: float = 0.30       # FakeHand: start / ready_pose / reset / safe_stop
+    fake_fps: float = 120           # FakeVision: frames per second
+    fake_latency_ms: float = 15     # FakeVision: frame captured -> prediction ready
+    fake_random_change_s: float = 0.4  # FakeVision random mode: a new gesture this often
+
+    seed: int | None = None         # random seed (fallback move, random vision); None = new
+    log_dir: str = "results"        # one CSV per run goes here (relative to the repo root)
+
+    def __post_init__(self):
+        if self.policy not in ("hold", "fixed"):
+            raise ValueError(f"policy must be 'hold' or 'fixed', not {self.policy!r}")
+        if self.idle_pose not in ("ready", "rest"):
+            raise ValueError(f"idle_pose must be 'ready' or 'rest', not {self.idle_pose!r}")
+        if self.fallback_move not in ("random",) + GESTURES:
+            raise ValueError(f"fallback_move must be 'random' or a gesture, "
+                             f"not {self.fallback_move!r}")
+
+
+CONFIG = Config()
