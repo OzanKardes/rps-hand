@@ -132,11 +132,16 @@ a paper formed 90 ms after SHOOT was misread as rock.
 
 ### Decision
 
-- `HoldPolicy` is the default. It commits on paper or scissors seen on
-  `hold_frames` (3) frames in a row. A fist only counts as rock on frames
-  captured after SHOOT is confirmed, and needs `rock_hold_frames` (12, ~100 ms).
+- `HoldPolicy` is the default. It commits on paper or scissors seen on every
+  frame for `hold_ms` (25 ms). A fist only counts as rock on frames captured
+  after SHOOT is confirmed, and needs `rock_hold_ms` (100 ms).
   Otherwise it commits at `pred` + `deadline_ms` (200) on the latest reading, or
   a random fallback if that reading is stale, unsure or "none".
+- The holds are set in ms, not frames (changed 2026-11-12). The policy turns
+  them into frames at the frame rate it measures each round, so they keep their
+  meaning when the rate changes: the camera gives ~147 fps (Decision 2), the
+  fake 120, and the model may well be slower. 25 ms is 3 frames at 120 fps and
+  4 at 147. The log records the rate (`vision_fps`).
 - The hand never lands before `pred` (an early commit waits), so it can't show
   its move before the human throws.
 - `FixedOffsetPolicy` stays (`--policy fixed`) for comparison.

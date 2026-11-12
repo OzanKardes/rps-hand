@@ -23,6 +23,7 @@ class Round:
     first_readable: float | None = None  # capture time of the first frame showing the throw
     readable_label: str = ""
     decision: object = None             # control.decision.Decision
+    vision_fps: float | None = None     # the frame rate the policy measured, at the commit
     throw_sent: float | None = None     # when hand.throw() was called
     est_finish: float | None = None     # throw_sent + hand.estimated_move_time_s()
     human_throw: str = ""               # what the camera saw when the result was judged
@@ -35,7 +36,8 @@ FIELDS = [
     "round", "policy", "outcome",
     "predicted_shoot_s", "sh_s", "vowel_s", "confirmed_s",
     "first_readable_s", "readable_gesture", "commit_s", "commit_how",
-    "gesture", "confidence", "vision_age_ms", "p_rock", "p_paper", "p_scissors", "p_none",
+    "gesture", "confidence", "vision_age_ms", "vision_fps",
+    "p_rock", "p_paper", "p_scissors", "p_none",
     "fallback", "move", "throw_s", "est_finish_s",
     "readable_after_vowel_ms", "commit_after_readable_ms",
     "finish_after_sh_ms", "finish_after_vowel_ms", "finish_after_predicted_ms",
@@ -102,6 +104,7 @@ class RoundLog:
             "gesture": reading.label if reading else "",
             "confidence": round(reading.confidence, 3) if reading else "",
             "vision_age_ms": _ms(d.t, reading.t_capture) if reading else "",
+            "vision_fps": round(r.vision_fps, 1) if r.vision_fps else "",
             **{f"p_{k}": round(probs[k], 3) if probs else "" for k in
                ("rock", "paper", "scissors", "none")},
             "fallback": d.fallback if d else "", "move": d.move if d else "",

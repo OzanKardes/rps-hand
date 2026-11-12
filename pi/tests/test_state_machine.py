@@ -38,9 +38,9 @@ class NormalRound(unittest.TestCase):
 
     def test_commits_once_the_throw_is_held(self):
         d = self.r.decision
-        self.assertEqual(d.how, "paper on 3 frames in a row")
+        self.assertEqual(d.how, "paper on 3 frames in a row (25 ms at 120 fps)")
         self.assertGreater(d.t, self.pred + 0.03)        # not before the paper existed
-        self.assertLess(d.t, self.pred + 0.08)           # 3 frames at 120 fps + latency
+        self.assertLess(d.t, self.pred + 0.08)           # 25 ms of frames + latency
         self.assertEqual(first_time(self.g, "throw(scissors)"), d.t)  # thrown at once
 
     def test_timing_log_row(self):
@@ -53,6 +53,7 @@ class NormalRound(unittest.TestCase):
         self.assertEqual(row["finish_after_sh_ms"], round((r.est_finish - sh) * 1000))
         self.assertEqual(row["finish_after_vowel_ms"], round((r.est_finish - vowel) * 1000))
         self.assertEqual(row["confirmed_s"], round(self.confirmed, 3))
+        self.assertEqual(row["vision_fps"], 120.0)       # measured from the fake's frames
         self.assertEqual(row["fallback"], "")
 
 
@@ -75,7 +76,7 @@ class ThePumpingFist(unittest.TestCase):
         play(g)
         r = g.log.rounds[0]
         self.assertEqual(r.decision.move, "paper")
-        self.assertEqual(r.decision.how, "rock on 12 frames in a row")
+        self.assertEqual(r.decision.how, "rock on 12 frames in a row (100 ms at 120 fps)")
         self.assertGreaterEqual(r.first_readable, confirmed)
         self.assertGreaterEqual(first_time(g, "throw(paper)"), confirmed + 11 / 120)
 

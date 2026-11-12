@@ -94,36 +94,59 @@ class FakeHandTiming(unittest.TestCase):
 
 
 class Policies(unittest.TestCase):
-    """The policies on their own, fed readings by hand. SHOOT predicted at 1.0 s."""
+    """The policies on their own, fed readings by hand. SHOOT predicted at 1.0 s.
+    Each frame is seen 15 ms after it was captured."""
 
     def reading(self, label, t, confidence=0.9):
         return GesturePrediction.from_label(label, confidence, t)
 
-    def test_hold_needs_n_frames_in_a_row(self):
-        policy = HoldPolicy(CONFIG, random.Random(1))
+    def see(self, policy, label, t):
+        return policy.update(t + 0.015, self.reading(label, t))
+
+    def test_hold_needs_the_gesture_for_hold_ms(self):
+        policy = HoldPolicy(CONFIG, random.Random(1))       # 25 ms: 3 frames at 120 fps
         policy.start_round(pred=1.0)
-        self.assertIsNone(policy.update(1.00, self.reading("paper", 0.99)))
-        self.assertIsNone(policy.update(1.01, self.reading("scissors", 1.00)))  # breaks the run
-        self.assertIsNone(policy.update(1.02, self.reading("scissors", 1.01)))
-        self.assertIsNone(policy.update(1.025, self.reading("scissors", 1.01)))  # same frame again
-        d = policy.update(1.03, self.reading("scissors", 1.02))
-        self.assertEqual((d.move, d.how), ("rock", "scissors on 3 frames in a row"))
-        self.assertIsNone(policy.update(1.04, self.reading("scissors", 1.03)))  # only once
+        f = [0.95 + k / 120 for k in range(5)]              # capture times, 120 fps
+        self.assertIsNone(self.see(policy, "paper", f[0]))
+        self.assertIsNone(self.see(policy, "scissors", f[1]))   # breaks the run
+        self.assertIsNone(self.see(policy, "scissors", f[2]))
+        self.assertIsNone(self.see(policy, "scissors", f[2]))   # same frame again
+        d = self.see(policy, "scissors", f[3])
+        self.assertEqual((d.move, d.how),
+                         ("rock", "scissors on 3 frames in a row (25 ms at 120 fps)"))
+        self.assertIsNone(self.see(policy, "scissors", f[4]))   # only once
+
+    def test_hold_stays_the_same_in_ms_when_the_frame_rate_changes(self):
+        config = Config(seed=1, hold_ms=50)
+        for fps, frames in ((120, 6), (60, 3)):             # 50 ms of frames
+            policy = HoldPolicy(config, random.Random(1))
+            policy.start_round(pred=1.0)
+            for k in range(frames - 1):
+                self.assertIsNone(self.see(policy, "scissors", 0.9 + k / fps))
+            d = self.see(policy, "scissors", 0.9 + (frames - 1) / fps)
+            self.assertEqual(d.how, f"scissors on {frames} frames in a row (50 ms at {fps} fps)")
+
+    def test_hold_cannot_commit_before_it_knows_the_frame_rate(self):
+        policy = HoldPolicy(Config(seed=1, hold_ms=1), random.Random(1))  # 1 frame is enough
+        policy.start_round(pred=1.0)
+        self.assertIsNone(self.see(policy, "paper", 0.95))   # but one frame has no frame rate
+        self.assertIsNone(policy.fps())
+        self.assertEqual(self.see(policy, "paper", 0.95 + 1 / 120).move, "scissors")
 
     def test_hold_ignores_the_fist_until_shoot_is_confirmed(self):
-        policy = HoldPolicy(CONFIG, random.Random(1))
+        policy = HoldPolicy(CONFIG, random.Random(1))       # rock: 100 ms, 12 frames at 120 fps
         policy.start_round(pred=1.0)
-        for i in range(5):                                            # fist frames before SHOOT
-            self.assertIsNone(policy.update(0.9 + i / 100, self.reading("rock", 0.89 + i / 100)))
+        f = [0.95 + k / 120 for k in range(24)]             # SHOOT is confirmed at f[12]
+        for k in range(11):                                  # the pumping fist
+            self.assertIsNone(self.see(policy, "rock", f[k]))
         self.assertIsNone(policy.first_readable)
-        policy.shoot_confirmed(1.05)
-        self.assertIsNone(policy.update(1.06, self.reading("rock", 1.04)))  # captured before SHOOT
-        frames = [1.05 + k / 120 for k in range(CONFIG.rock_hold_frames)]
-        for t in frames[:-1]:                                         # one short of the hold
-            self.assertIsNone(policy.update(t + 0.015, self.reading("rock", t)))
-        d = policy.update(frames[-1] + 0.015, self.reading("rock", frames[-1]))
+        policy.shoot_confirmed(f[12])
+        self.assertIsNone(self.see(policy, "rock", f[11]))   # captured before SHOOT
+        for k in range(12, 23):                              # one frame short of the hold
+            self.assertIsNone(self.see(policy, "rock", f[k]))
+        d = self.see(policy, "rock", f[23])
         self.assertEqual(d.move, "paper")
-        self.assertEqual(policy.first_readable, 1.05)
+        self.assertEqual(policy.first_readable, f[12])
 
     def test_fixed_reads_once_at_its_time(self):
         policy = FixedOffsetPolicy(CONFIG, random.Random(1))

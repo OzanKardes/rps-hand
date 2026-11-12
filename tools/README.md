@@ -23,7 +23,7 @@ Files:
   from which the model (or hand labelling, before the model exists) reads the
   right label and keeps reading it. Report the spread per label and person.
   For rock, the fist is there all along, so measure when the pump stops (the
-  hand stops moving down) instead. This sets `hold_frames`, `rock_hold_frames`
+  hand stops moving down) instead. This sets `hold_ms`, `rock_hold_ms`
   and `deadline_ms` in `pi/config.py`: the deadline should cover most throws,
   and rock's hold should be longer than the time a fist takes to open into
   paper or scissors. Note the SHOOT cue is when the screen was told to show

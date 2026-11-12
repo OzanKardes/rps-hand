@@ -166,7 +166,7 @@ class Game:
     def _commit(self, d):
         """The policy has chosen: throw now, or wait so the hand doesn't land early."""
         r = self.round
-        r.decision = d
+        r.decision, r.vision_fps = d, self.policy.fps()
         move_s = self.hand.estimated_move_time_s(d.move)
         self.throw_at = max(d.t, r.pred + self.cfg.land_offset_ms / 1000 - move_s)
         seen = (f"{d.reading.label} {d.reading.confidence:.2f}, "

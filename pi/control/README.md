@@ -36,13 +36,18 @@ clips SHOOT is confirmed 0–70 ms after `pred`, and beat 3 arrives ~0.5 s befor
 **When to commit (`decision.py`).** The human pumps a fist on every beat and
 only forms their throw around SHOOT, so reading vision early just sees the fist.
 `HoldPolicy` reads the throw as it forms:
-- commit as soon as paper or scissors is seen, usable, on `hold_frames` (3)
-  frames in a row;
+- commit as soon as paper or scissors is seen, usable, on every frame for
+  `hold_ms` (25 ms);
 - a fist only counts as rock on frames captured after SHOOT is confirmed, and
-  needs `rock_hold_frames` (12, ~100 ms): every throw starts as a fist, so only
-  the fist *staying* closed says it's rock;
+  needs `rock_hold_ms` (100 ms): every throw starts as a fist, so only the fist
+  *staying* closed says it's rock;
 - otherwise commit at `pred + deadline_ms` (200) on the latest reading, or the
   random fallback move if that reading is unusable.
+
+The holds are counted in frames at the frame rate the policy measures each
+round (the median gap between new frames): 25 ms is 3 frames at 120 fps, 4 at
+the camera's 147. So they stay the same in ms if the model runs slower than
+the camera.
 
 The hand throws at once, unless that would land it before `pred` (an early
 commit waits). All settings are in `pi/config.py`; the defaults are placeholders
@@ -81,6 +86,7 @@ the same as in the recording); differences are in ms.
 | `first_readable_s`, `readable_gesture` | the first frame that showed the throw (rock: only after SHOOT) |
 | `commit_s`, `commit_how` | when the policy committed, and why |
 | `gesture`, `confidence`, `vision_age_ms`, `p_*` | the reading it committed on |
+| `vision_fps` | the frame rate the policy got frames at this round (used for the holds) |
 | `fallback`, `move` | why the fallback was used (if it was), and the move thrown |
 | `throw_s`, `est_finish_s` | `hand.throw()` sent; + `estimated_move_time_s()` |
 | `readable_after_vowel_ms` | how late the human's throw became readable |

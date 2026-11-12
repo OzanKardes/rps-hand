@@ -23,15 +23,17 @@ class Config:
     # "hold": read the throw as it forms (default). "fixed": read vision once at
     # pred + fixed_offset_ms (the first design, kept for comparison).
     policy: str = "hold"
-    # hold: commit once paper or scissors is seen on this many frames in a row.
-    hold_frames: int = 3
-    # hold: rock needs a longer run (~100 ms at 120 fps), counted only on frames
-    # captured after SHOOT. Every throw starts as a fist, so only the fist staying
-    # closed says it's rock.
-    rock_hold_frames: int = 12
+    # hold: commit once paper or scissors has been seen this long, frame after
+    # frame. The policy turns it into a number of frames at the frame rate vision
+    # delivers, measured each round: 25 ms is 3 frames at 120 fps and 4 at the
+    # camera's 147, and it stays 25 ms if the model makes vision slower.
+    hold_ms: float = 25
+    # hold: rock needs longer, counted only on frames captured after SHOOT. Every
+    # throw starts as a fist, so only the fist staying closed says it's rock.
+    rock_hold_ms: float = 100
     # hold: commit by pred + this at the latest, on the latest reading.
     deadline_ms: float = 200
-    # TODO: set hold_frames, rock_hold_frames and deadline_ms from the record_pi.py
+    # TODO: set hold_ms, rock_hold_ms and deadline_ms from the record_pi.py
     # training clips: how many ms after the on-screen SHOOT does each gesture become
     # recognisable? (tools/README.md, "gesture_onset"). These are placeholders until then.
 

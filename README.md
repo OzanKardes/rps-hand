@@ -114,5 +114,5 @@ Tests, no mic, camera or hand needed (from `pi/`):
    and check the timing log.
 4. **Set the timing.** For the hand, measure `estimated_move_time_s()`. For vision,
    measure when gestures become readable (`tools/README.md`, "gesture_onset")
-   and set `hold_frames`, `rock_hold_frames` and `deadline_ms` in `pi/config.py`.
+   and set `hold_ms`, `rock_hold_ms` and `deadline_ms` in `pi/config.py`.
 5. **Play** with `--hand real` / `--vision real`.

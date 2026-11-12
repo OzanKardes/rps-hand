@@ -8,17 +8,23 @@ land the hand before the predicted SHOOT, in which case it waits.
 HoldPolicy (the default) reads the throw as it forms. The human pumps a fist on
 every beat and only forms their gesture around SHOOT, so it waits for that:
   - It commits as soon as one gesture is seen, usable (fresh, confident, not
-    "none"), on hold_frames frames in a row.
+    "none"), on every frame for hold_ms.
   - A fist only counts as rock once the pump is over, i.e. on frames captured
     after SHOOT was confirmed. Before that a fist is just the pump. Every throw
-    also starts as a fist, so rock needs a longer run: rock_hold_frames.
+    also starts as a fist, so rock needs a longer hold: rock_hold_ms.
   - If nothing has been held by the deadline (pred + deadline_ms), it commits on
     the latest reading, or the fallback move if that reading isn't usable.
+
+The holds are set in ms and counted in frames, so the policy measures the frame
+rate each round (the median gap between new frames): 25 ms is 3 frames at
+120 fps, 4 at 147 fps. It is the rate the policy actually gets frames at, so a
+slower model or a skipped frame is taken into account.
 
 FixedOffsetPolicy reads vision once, at pred + fixed_offset_ms. It was the first
 design and is kept for comparison: before SHOOT it mostly sees the pumping fist.
 """
 
+import statistics
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -33,7 +39,7 @@ class Decision:
     move: str           # what the hand throws
     reading: object     # the GesturePrediction it came from (None if there was none)
     t: float            # when the policy committed
-    how: str            # e.g. "paper on 3 frames in a row", "deadline: fallback"
+    how: str            # e.g. "paper on 3 frames in a row (...)", "deadline: fallback"
     fallback: str = ""  # why the fallback move was used ("" if it wasn't)
 
 
@@ -69,6 +75,12 @@ class DecisionPolicy(ABC):
         self.first_readable_label = ""
         self.decided = False
         self._last_frame = None
+        self._gaps = []              # seconds between the new frames seen this round
+
+    def fps(self):
+        """The frame rate vision delivered this round (from the median gap between
+        new frames), or None until the second frame."""
+        return 1 / statistics.median(self._gaps) if self._gaps else None
 
     def shoot_confirmed(self, t):
         """SHOOT was confirmed at t: the pump is over, so from now on a fist means rock."""
@@ -88,6 +100,8 @@ class DecisionPolicy(ABC):
         committing too, so the log can show how early or late the commit was.)"""
         new_frame = reading is not None and reading.t_capture != self._last_frame
         if new_frame:
+            if self._last_frame is not None and reading.t_capture > self._last_frame:
+                self._gaps.append(reading.t_capture - self._last_frame)
             self._last_frame = reading.t_capture
             if self.first_readable is None and self.shows_throw(reading, now):
                 self.first_readable, self.first_readable_label = reading.t_capture, reading.label
@@ -140,11 +154,17 @@ class HoldPolicy(DecisionPolicy):
             self.streak += 1
         else:
             self.streak_label, self.streak = reading.label, 1
-        needed = self.cfg.rock_hold_frames if reading.label == "rock" else self.cfg.hold_frames
-        if self.streak < needed:
+        fps = self.fps()
+        if fps is None or self.streak < self.frames_needed(reading.label, fps):
             return None
         return Decision(BEATS[reading.label], reading, now,
-                        f"{reading.label} on {self.streak} frames in a row")
+                        f"{reading.label} on {self.streak} frames in a row "
+                        f"({self.streak * 1000 / fps:.0f} ms at {fps:.0f} fps)")
+
+    def frames_needed(self, label, fps):
+        """hold_ms (rock_hold_ms for rock) as frames at fps, to the nearest frame."""
+        ms = self.cfg.rock_hold_ms if label == "rock" else self.cfg.hold_ms
+        return max(1, int(ms * fps / 1000 + 0.5))  # not round(): that rounds 2.5 down to 2
 
 
 class FixedOffsetPolicy(DecisionPolicy):
