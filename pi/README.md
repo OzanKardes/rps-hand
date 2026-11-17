@@ -8,6 +8,8 @@ Subfolders:
 - `audio/` – cadence / onset detection, and the audio sources for the game
 - `control/` – the game state machine, decision policies, the `Hand` interface,
   fake and real hands, the timing log
+- `glove/` – the opponent's flex-sensor glove: ADS1115 driver, fake glove, and
+  calibration, shape, confidence and hold time (not in the game yet)
 - `tests/` – unit and contract tests (no mic, camera or hand needed)
 
 Files:

@@ -6,8 +6,10 @@ at beat 3: the start of the vowel of "shoot" (its "sh" starts ~150 ms earlier).
 Not here, because they calibrate those parts rather than the game: the audio
 thresholds (top of audio/cadence.py), the servo pulse widths
 (control/calibration.json, tuned with tools/servo_jog.py), the finger positions
-of each pose (POSES, top of control/servo_hand.py), and the elbow, wrist,
-timings and measured move times of the real hand (top of control/real_hand.py).
+of each pose (POSES, top of control/servo_hand.py), the elbow, wrist,
+timings and measured move times of the real hand (top of control/real_hand.py),
+the glove's ADC settings (top of glove/ads1115.py) and each person's glove
+calibration (data/glove_calib/<pid>.json, made with tools/glove_live.py).
 
 main.py uses CONFIG. The tests make their own with a few fields changed, e.g.
 Config(stale_ms=50).
@@ -67,6 +69,30 @@ class Config:
     # reset(); then ready_pose() on beat 1).
     idle_pose: str = "ready"
 
+    # --- The sensor glove (glove/flex.py) -----------------------------------------
+    # Bend: 0 = this person's open hand .. 1 = their fist (from their calibration).
+    # A finger becomes "bent" once its bend rises above glove_bent_above, and
+    # "straight" again only once it falls below glove_straight_below. The gap
+    # between the two (hysteresis) stops a finger held near the line flickering.
+    glove_bent_above: float = 0.6
+    glove_straight_below: float = 0.4
+    # A glove shape is "decided" once it has held this long, sample after sample,
+    # like hold_ms and rock_hold_ms above. Rock needs longer for the same reason:
+    # every throw starts as the pumping fist.
+    glove_hold_ms: float = 25
+    glove_rock_hold_ms: float = 100
+    # A shape only counts as held while the confidence is at least this. Below
+    # it (a finger near the middle, i.e. moving) the hold restarts, and a decided
+    # shape goes back to undecided until it has held again.
+    glove_min_conf: float = 0.3
+    # A reading outside this range is a wiring fault on that finger, and it is
+    # never classified. Below: the flex sensor is disconnected (the 47k pulls the
+    # input to 0 V). Above: the 47k is missing (the input floats up to 3.3 V).
+    glove_fault_low_v: float = 0.3
+    glove_fault_high_v: float = 3.1
+    glove_calib_s: float = 2.0      # calibration: record the open hand, then the fist, this long each
+    glove_min_span_v: float = 0.2   # refuse a calibration whose open and fist are closer than this
+
     # --- Fake parts ------------------------------------------------------------------
     fake_move_s: dict = field(default_factory=lambda: {"rock": 0.20, "paper": 0.25,
                                                        "scissors": 0.30})  # throw times
@@ -87,6 +113,12 @@ class Config:
         if self.fallback_move not in ("random",) + GESTURES:
             raise ValueError(f"fallback_move must be 'random' or a gesture, "
                              f"not {self.fallback_move!r}")
+        if not 0 <= self.glove_straight_below < self.glove_bent_above <= 1:
+            raise ValueError("need 0 <= glove_straight_below < glove_bent_above <= 1")
+        if not 0 <= self.glove_min_conf <= 1:
+            raise ValueError("glove_min_conf must be 0..1")
+        if not self.glove_fault_low_v < self.glove_fault_high_v:
+            raise ValueError("need glove_fault_low_v < glove_fault_high_v")
 
 
 CONFIG = Config()
