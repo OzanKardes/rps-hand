@@ -1,0 +1,9 @@
+{
+  "thumb": {"channel": 0, "open_us": 1000, "closed_us": 2000},
+  "index": {"channel": 1, "open_us": 1000, "closed_us": 2000},
+  "middle": {"channel": 2, "open_us": 1000, "closed_us": 2000},
+  "ring": {"channel": 3, "open_us": 1000, "closed_us": 2000},
+  "pinky": {"channel": 4, "open_us": 1000, "closed_us": 2000},
+  "wrist": {"channel": 5, "open_us": 1000, "closed_us": 2000},
+  "elbow": {"channel": 6, "open_us": 1000, "closed_us": 2000}
+}

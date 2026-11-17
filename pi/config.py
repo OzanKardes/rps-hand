@@ -3,8 +3,11 @@
 Times are in ms unless the name ends in _s. "pred" is the SHOOT time predicted
 at beat 3: the start of the vowel of "shoot" (its "sh" starts ~150 ms earlier).
 
-Not here: the audio thresholds (top of audio/cadence.py) and the servo angles
-(top of control/real_hand.py), which calibrate those parts rather than the game.
+Not here, because they calibrate those parts rather than the game: the audio
+thresholds (top of audio/cadence.py), the servo pulse widths
+(control/calibration.json, tuned with tools/servo_jog.py), the finger positions
+of each pose (POSES, top of control/servo_hand.py), and the elbow, wrist,
+timings and measured move times of the real hand (top of control/real_hand.py).
 
 main.py uses CONFIG. The tests make their own with a few fields changed, e.g.
 Config(stale_ms=50).

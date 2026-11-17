@@ -1,70 +1,111 @@
-"""RealHand: the servo-driven hand behind the Hand interface.
+"""RealHand: the servo hand behind the Hand interface (control/hand.py).
 
-NOT WRITTEN YET - each method raises NotImplementedError with what to do.
-The spec is "Hand interface spec" in control/README.md; the short version is in
-control/hand.py. In brief:
-  - Poses: READY (fist, wrist neutral, elbow up), REST (open, relaxed, elbow down)
-    and the three throws. Put the servo angles for each in POSES below.
+Each game command becomes one ServoHand command (servo_hand.py), which sends
+pulses to the PCA9685 board. The spec is "Hand interface spec" in
+control/README.md. In brief:
   - Every command except start() and safe_stop() starts the motion and returns
-    within 20 ms. A two-part motion (pump: down, then up) needs a timer or a
-    background thread for its second half.
-  - A new command replaces the one in progress.
-  - safe_stop() never raises, works from any state, returns once the hand is still.
-  - Use time.monotonic() for any timing.
+    at once. The pump's up-stroke is sent later by a timer.
+  - A new command replaces the one in progress, and cancels a pending up-stroke
+    (ServoHand's "last command wins" counter).
+  - safe_stop() never raises, and returns once the hand is at REST with the PWM cut.
 
-When it's written, check it on the Pi (from pi/; the hand WILL move):
+What to tune, and where:
+  - pulse widths: control/calibration.json, with tools/servo_jog.py
+  - finger positions of each pose: POSES at the top of servo_hand.py
+  - the elbow, wrist, timings and measured move times: below
+
+Check it, from pi/ (the hand WILL move; without smbus2 or /dev/i2c-1, e.g. on a
+laptop, it runs as a dry run that prints the pulses):
     RPS_REAL_HAND=1 python -m unittest tests.test_hand_contract -v
 then play with:  python pi/main.py --hand real
 """
 
-from control.hand import GESTURES, Hand
+import time
 
-# TODO: pins / PWM channels, and the servo angles for each pose, e.g.
-# PINS = {"thumb": 12, "index": 13, ..., "wrist": 18, "elbow": 19}
-# POSES = {"READY": {...}, "REST": {...}, "rock": {...}, "paper": {...}, "scissors": {...}}
-# MOVE_TIME_S = {"rock": ..., "paper": ..., "scissors": ...}  # measured, READY -> gesture
+from control.hand import GESTURES, Hand
+from control.servo_hand import POSES, ServoHand
+
+# Elbow and wrist, as fractions of their calibrated travel (0 = open_us, 1 = closed_us).
+ELBOW_UP = 0.0
+ELBOW_DOWN = 1.0
+WRIST_NEUTRAL = 0.5
+PUMP_DOWN_S = 0.15   # pump(): elbow down, then back up this long after (a beat is 0.3-0.6 s)
+SETTLE_S = 0.5       # start() / safe_stop(): no position feedback, so wait this long to be still
+STAGGER_MS = 0       # space out the servos of each command (spreads current spikes); 0 = off
+# TODO measure (rule 4 in the README): seconds from throw(g) until g is fully formed,
+# from READY, e.g. from slow-motion video, with the STAGGER_MS you play with.
+MOVE_TIME_S = {"rock": 0.20, "paper": 0.25, "scissors": 0.25}
+
+
+def _targets(fingers, elbow):
+    """A whole-hand target, in the order it is sent: elbow, wrist, then the fingers."""
+    return {"elbow": elbow, "wrist": WRIST_NEUTRAL, **fingers}
+
+
+READY = _targets(POSES["rock"], ELBOW_UP)     # fist, wrist neutral, elbow up
+REST = _targets(POSES["relax"], ELBOW_DOWN)   # relaxed, wrist neutral, elbow down
 
 
 class RealHand(Hand):
-    """Servo-driven hand. Constructed with no arguments by main.py."""
+    """Servo-driven hand. main.py builds it with no arguments; the tests pass a
+    ServoHand on a pretend driver, and a shorter settle time."""
+
+    def __init__(self, servos=None, settle_s=SETTLE_S, say=None):
+        self.say = say or (lambda message: print(f"[hand] {message}"))
+        self.servos = servos  # a ServoHand; made in start() if not given
+        self.settle_s = settle_s
+        self.started = False
 
     def start(self):
-        raise NotImplementedError(
-            "TODO RealHand.start() in pi/control/real_hand.py: set up the PWM outputs, "
-            "power the servos and move to REST. May block until it gets there.")
+        if self.servos is None:
+            self.servos = ServoHand(stagger_ms=STAGGER_MS, say=self.say)
+        self.started = True
+        self.servos.move(REST, "start: REST")
+        self._wait_until_still()
 
     def ready_pose(self):
-        raise NotImplementedError(
-            "TODO RealHand.ready_pose(): set every servo's target to the READY pose "
-            "(fist, wrist neutral, elbow up) and return at once.")
+        self._move(READY, "ready_pose")
 
     def pump(self):
-        raise NotImplementedError(
-            "TODO RealHand.pump(): start one elbow stroke down and back up to READY "
-            "(finished within one beat, ~0.3 s), and return at once; schedule the up-stroke "
-            "with a timer/thread that a later command cancels.")
+        self._move(_targets(POSES["rock"], ELBOW_DOWN), "pump down")
+        # The up-stroke is the second half of this command: a newer command before
+        # then (a throw, safe_stop) cancels it, so the elbow can't jump back up.
+        self.servos.after(PUMP_DOWN_S, {"elbow": ELBOW_UP}, "pump up")
 
     def throw(self, gesture):
         if gesture not in GESTURES:
             raise ValueError(f"not a gesture: {gesture!r} (expected one of {GESTURES})")
-        raise NotImplementedError(
-            "TODO RealHand.throw(gesture): set the elbow to down and the fingers + wrist to "
-            "POSES[gesture], cancelling any pump in progress, and return at once.")
+        self._move(_targets(POSES[gesture], ELBOW_DOWN), f"throw {gesture}")
 
     def reset(self):
-        raise NotImplementedError(
-            "TODO RealHand.reset(): cancel anything in progress and set every servo's "
-            "target to REST (open, relaxed, elbow down); return at once.")
+        self._move(REST, "reset")
 
     def safe_stop(self):
-        raise NotImplementedError(
-            "TODO RealHand.safe_stop(): move to REST, wait (time.sleep) until it is still, "
-            "then stop the PWM or hold. Must never raise (wrap it in try/except), and must be "
-            "safe before start(), mid-move, and when called twice.")
+        # Blocks on purpose: the README exempts it from the 20 ms rule ("returns only
+        # once the hand is still"), and the board keeps pulsing after the program
+        # exits, so relax() must have been sent before this returns.
+        try:
+            if not self.started:
+                self.say("safe_stop: not running, nothing to do")
+                return
+            self.servos.move(REST, "safe_stop: REST")  # also cancels a pending up-stroke
+            self._wait_until_still()
+            self.servos.relax()
+            self.started = False
+            self.say("safe_stop: still at REST, PWM off")
+        except Exception as e:  # safe_stop must never raise
+            self.say(f"safe_stop: error ignored: {e!r}")
 
     def estimated_move_time_s(self, gesture):
         if gesture not in GESTURES:
             raise ValueError(f"not a gesture: {gesture!r} (expected one of {GESTURES})")
-        raise NotImplementedError(
-            "TODO RealHand.estimated_move_time_s(gesture): return MOVE_TIME_S[gesture], "
-            "measured from READY to the gesture fully formed (e.g. slow-motion video).")
+        return float(MOVE_TIME_S[gesture])
+
+    def _move(self, targets, label):
+        if not self.started:
+            raise RuntimeError("RealHand: call start() first")
+        self.servos.move(targets, label)
+
+    def _wait_until_still(self):
+        """Sleep long enough for any move to finish (staggered writes included)."""
+        time.sleep(self.settle_s + len(REST) * self.servos.stagger_ms / 1000)

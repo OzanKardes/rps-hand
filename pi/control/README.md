@@ -1,8 +1,9 @@
 # pi/control/
 
-The game state machine, the decision policies, the hand interface and the
-timing log. Servos use Pi 5 hardware PWM on GPIO (PCA9685 board only if timing
-proves messy), powered from a separate 5V 3A supply with shared ground.
+The game state machine, the decision policies, the hand interface, the servo
+control and the timing log. The servos are driven by a PCA9685 PWM board on I2C
+bus 1 (address 0x40, 50 Hz), powered from a separate 5V 3A supply with shared
+ground (see "Servos" below).
 
 Files:
 - `state_machine.py` – `Game`, the state machine below, and `run()`, the main
@@ -11,7 +12,13 @@ Files:
   `FixedOffsetPolicy` (the first design, kept for comparison)
 - `hand.py` – the `Hand` interface (abstract base class)
 - `fake_hand.py` – `FakeHand`: prints each command with its time, pretends to move
-- `real_hand.py` – `RealHand`: the servo hand, **not written yet** (see the spec below)
+- `real_hand.py` – `RealHand`: the servo hand; each game command becomes one
+  `ServoHand` command. Elbow/wrist positions, timings and move times at the top
+- `servo_hand.py` – `ServoHand`: the servos by name: `set_finger()`, `pose()`
+  (`POSES` at the top), `relax()`; "the last command wins"; optional stagger
+- `pca9685.py` – the register-level PCA9685 driver (smbus2 only), with a dry run
+- `calibration.json` – per servo: channel, `open_us`, `closed_us`
+  (tune with `tools/servo_jog.py`)
 - `round_log.py` – console lines, and a CSV row + summary per round
 
 ## The game
@@ -96,12 +103,12 @@ the same as in the recording); differences are in ms.
 
 ## Hand interface spec (for the servo side)
 
-The game drives the hand through seven methods. Implement them in the class
-`RealHand` in `pi/control/real_hand.py` (it subclasses `Hand` from
-`pi/control/hand.py`; every method is already there as a stub with a TODO).
-Nothing else needs changing: `python pi/main.py --hand real` uses it.
-`RealHand()` is created with no arguments, so put pins and servo angles at the
-top of `real_hand.py`.
+The game drives the hand through seven methods. `RealHand` in
+`pi/control/real_hand.py` implements them (it subclasses `Hand` from
+`pi/control/hand.py`) on top of `ServoHand`; `python pi/main.py --hand real`
+uses it. `RealHand()` is created with no arguments, so its settings are at the
+top of `real_hand.py`, the pulse widths in `calibration.json` and the finger
+positions in `POSES` in `servo_hand.py`.
 
 ### Poses
 
@@ -159,7 +166,55 @@ On the Pi, from `pi/` with the venv active (**the hand will move**):
 
     RPS_REAL_HAND=1 python -m unittest tests.test_hand_contract -v
 
-These are the same contract tests `FakeHand` passes. Then try a whole game with a
-recording and the fake vision:
+These are the same contract tests `FakeHand` passes. Off the Pi the same command
+runs `RealHand` as a dry run (see "Servos"). `tests/test_servo_hand.py` checks
+the driver, `ServoHand` and `RealHand` on a pretend driver every run, including
+that a `throw()` or `safe_stop()` cancels the pump's pending up-stroke. Then try
+a whole game with a recording and the fake vision:
 
     python pi/main.py --hand real --audio file <clip.wav> --vision-mode scripted
+
+## Servos
+
+PCA9685 on I2C bus 1 (`/dev/i2c-1`: GPIO2 SDA, GPIO3 SCL), address 0x40, 50 Hz.
+`i2cdetect -y 1` should list `40`. The board's V+ comes from the 5V 3A supply,
+never the Pi; VCC is the Pi's 3.3V; grounds shared. Its OE pin (low = outputs on)
+is not wired to the Pi yet; it could be, with gpiozero, to cut every servo at once.
+
+| Channel | 0 | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|---|
+| Servo | thumb | index | middle | ring | pinky | wrist | elbow |
+
+(The channels are set in `calibration.json`.)
+
+**Calibration.** `python tools/servo_jog.py` (from the repo root): pick a servo,
+nudge it ±10/±50 µs, set the current pulse as its `open_us` or `closed_us`, try
+a pose, and save to `calibration.json`. Every position is a fraction of that
+range: 0 = open, 1 = closed. For the elbow, open = up and closed = down; the
+wrist's neutral is halfway (`ELBOW_UP`, `ELBOW_DOWN`, `WRIST_NEUTRAL` in
+`real_hand.py`). Every pulse is clamped to 500–2500 µs.
+
+**The last command wins.** Each `ServoHand` command takes a new number from a
+counter; a write still waiting from an older command (a staggered finger, the
+pump's up-stroke) is dropped if a newer command has come in by then. One lock
+guards the counter and the I2C bus.
+
+**Stagger.** `STAGGER_MS` in `real_hand.py` (default 0) spaces out the servos of
+each command to spread the current spikes. The writes then run in a background
+thread, so commands still return at once, but the last servo starts
+6 × `STAGGER_MS` late, which adds straight to the throw time. Use it only if the
+supply sags when the hand moves.
+
+**`safe_stop()` blocks.** It goes to REST, waits `SETTLE_S` (there is no
+position feedback), then cuts the PWM. It is exempt from the 20 ms rule, and it
+must not hand the wait to a background thread: the board keeps pulsing after
+the program exits, so the PWM must be off before `safe_stop()` returns.
+
+**Dry run.** Pulses are printed instead of sent when `--dry-run` is passed, or
+automatically when this is not a Pi (smbus2 won't import, or there is no
+`/dev/i2c-1`). On a Pi where nothing answers at 0x40 it stops with "PCA9685 not
+found at 0x40: check SDA/SCL/VCC/GND", unless `--dry-run` was passed.
+
+    python pi/control/pca9685.py --dry-run          # one channel around 1500 µs
+    python pi/control/servo_hand.py --dry-run       # every pose, with its time in ms
+    python tools/servo_jog.py --dry-run             # the calibration tool
