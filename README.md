@@ -75,6 +75,9 @@ venv active:
     # on the Pi, once the real parts are written
     python pi/main.py --vision real --hand real
 
+    # score the camera: after each round, type what you really threw
+    python pi/main.py --vision real --audio live --hand fake --play-test --person p01
+
 | Flag | Choices | Default |
 |---|---|---|
 | `--vision` | `fake`, `real` | `fake` |
@@ -83,6 +86,8 @@ venv active:
 | `--hand` | `fake`, `real` | `fake` |
 | `--audio` | `live` (PS3 Eye mic, else the default mic), or `file PATH` | `live` |
 | `--policy` | `hold` (read the throw as it forms), `fixed` | `hold` |
+| `--play-test` | ask what you threw after each round and score the camera (`pi/control/README.md`, "Play test") | off |
+| `--person` | participant ID for `--play-test`, e.g. `p01` | – |
 
 It prints every event (beats, state changes, decisions, hand commands), a summary
 per round, and writes `results/game_<date>.csv` (columns in

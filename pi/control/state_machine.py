@@ -248,12 +248,17 @@ class Game:
         self.state = state
 
 
-def run(game, audio, hand, vision, log):
+def run(game, audio, hand, vision, log, after_round=None):
     """The main loop: start the parts, feed audio events to the game, and stop
     everything safely whatever happens. It ends on Ctrl+C, on an error (raised
     again once the hand is safe), or when a recording has ended and the last
-    round is over."""
+    round is over.
+
+    after_round(round), if given, is called with each round once it is logged
+    (main.py --play-test uses it to ask the player what they threw). It may take
+    a while, so the audio heard meanwhile is thrown away afterwards."""
     audio_ended = False
+    rounds_seen = 0
     try:
         hand.start()
         game.start()
@@ -268,6 +273,11 @@ def run(game, audio, hand, vision, log):
             elif event is not None:
                 game.handle(event)
             game.tick()
+            if after_round is not None and len(log.rounds) > rounds_seen:
+                for r in log.rounds[rounds_seen:]:
+                    after_round(r)
+                rounds_seen = len(log.rounds)
+                audio_ended = drop_old_audio(audio) or audio_ended
     except KeyboardInterrupt:
         log.say("STOP", "Ctrl+C")
         game.interrupt("Ctrl+C")
@@ -277,6 +287,17 @@ def run(game, audio, hand, vision, log):
         raise
     finally:
         stop_safely(hand, vision, audio, log)
+
+
+def drop_old_audio(audio):
+    """Throw away the audio events that queued up while after_round() ran (e.g. the
+    player's typing, or a chant started too early). True if the recording ended."""
+    while True:
+        event = audio.get(timeout=0)
+        if event is None:
+            return False
+        if event[0] == "end":
+            return True
 
 
 def stop_safely(hand, vision, audio, log):

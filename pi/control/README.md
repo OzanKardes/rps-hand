@@ -20,6 +20,8 @@ Files:
 - `calibration.json` – per servo: channel, `open_us`, `closed_us`
   (tune with `tools/servo_jog.py`)
 - `round_log.py` – console lines, and a CSV row + summary per round
+- `play_test.py` – `main.py --play-test`: after each round, ask what the player
+  really threw and score the camera (below)
 
 ## The game
 
@@ -100,6 +102,40 @@ the same as in the recording); differences are in ms.
 | `commit_after_readable_ms` | what the policy's hold cost |
 | `finish_after_sh_ms`, `finish_after_vowel_ms`, `finish_after_predicted_ms` | **how late the hand lands compared with the human** |
 | `human_throw` | what the camera saw 300 ms after the hand finished (the win/lose check, not ground truth) |
+
+## Play test (`--play-test`)
+
+Scores the camera against what the player says they threw, which is ground
+truth (`human_throw` is only the camera judging itself). From the repo root:
+
+    python pi/main.py --vision real --audio live --hand fake --play-test --person p01
+
+After each round it prints one line, then asks what you threw (r / p / s, Enter
+to skip) and prints WIN / LOSS / DRAW for the hand:
+
+    ROUND 1  camera: PAPER (0.90)  ->  hand: SCISSORS  |  decided -11 ms vs SHOOT
+    ROUND 5  camera: no usable guess (stale (362 ms old))  ->  hand: SCISSORS (fallback)  |  decided +204 ms vs SHOOT
+    ROUND 7  ABORTED: no SHOOT heard in time
+
+"decided" is when the policy committed, in ms from the predicted SHOOT (`pred`;
+negative = before it). Wait for the question before starting the next chant:
+anything heard while it is open is thrown away. Each round is added to
+`results/play_test_<date>.csv` (same date as that run's `game_<date>.csv`):
+
+| Column | Meaning |
+|---|---|
+| `person`, `round` | from `--person`; the round number in the game log |
+| `vision_guess`, `confidence` | the camera's reading the hand acted on (empty after a fallback) |
+| `decided_vs_shoot_ms` | when it committed, from the predicted SHOOT (negative = before) |
+| `hand_move` | the counter the hand threw |
+| `real_throw` | what you typed (empty if skipped) |
+| `correct` | yes / no (a fallback counts as no); empty if skipped |
+| `result` | win / loss / draw for the hand, or skipped / aborted |
+| `note` | why it fell back, or why the round was aborted |
+
+Ctrl+C prints the totals: rounds, the camera's accuracy and the hand's win rate
+(over the rounds you answered), and the median and worst (latest) decision time
+vs SHOOT. The game itself runs exactly as without the flag.
 
 ## Hand interface spec (for the servo side)
 

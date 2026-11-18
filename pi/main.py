@@ -5,6 +5,8 @@ Run from the repo root with the venv active:
         --vision-mode scripted                         # replay a recording, scripted human
     python pi/main.py --vision-mode keyboard           # live mic; press r/p/s around SHOOT
     python pi/main.py --vision real --hand real        # on the Pi, once the real parts exist
+    python pi/main.py --vision real --play-test --person p01
+        # score the camera: after each round, type what you threw (control/play_test.py)
 
 Each part is chosen with a flag. The real ones are only imported when their flag
 asks for them, so swapping a real part in means writing its file and passing the
@@ -48,9 +50,20 @@ def parse_args():
                          "(replay a 16-bit WAV in real time). Default: live")
     ap.add_argument("--policy", choices=["hold", "fixed"], default=CONFIG.policy,
                     help=f"decision policy (default: {CONFIG.policy})")
+    ap.add_argument("--play-test", action="store_true",
+                    help="after each round, show the camera's guess, ask what you threw, and "
+                         "log it to results/play_test_<date>.csv; totals on Ctrl+C")
+    ap.add_argument("--person", help="--play-test: participant ID, e.g. p01")
     args = ap.parse_args()
     if args.audio != ["live"] and not (len(args.audio) == 2 and args.audio[0] == "file"):
         ap.error("--audio must be 'live' or 'file PATH'")
+    if args.play_test and not args.person:
+        ap.error("--play-test needs --person, e.g. --person p01")
+    if args.person and not args.play_test:
+        ap.error("--person is only used with --play-test")
+    if args.play_test and args.vision == "fake" and args.vision_mode == "keyboard":
+        ap.error("--play-test asks you to type your throw, so it can't share the keyboard "
+                 "with --vision-mode keyboard")
     return args
 
 
@@ -83,7 +96,8 @@ def main():
     args = parse_args()
     config = dataclasses.replace(CONFIG, policy=args.policy)
     clock = Clock()
-    csv_path = REPO / config.log_dir / f"game_{datetime.now():%Y%m%d-%H%M%S}.csv"
+    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
+    csv_path = REPO / config.log_dir / f"game_{stamp}.csv"
     log = RoundLog(clock, clock.now(), csv_path)
 
     hand = make_hand(args, config, clock, lambda message: log.say("HAND", message))
@@ -99,8 +113,18 @@ def main():
     log.say("START", f"vision {vision_name}, hand {args.hand}, audio {' '.join(args.audio)}, "
                      f"policy {config.policy}")
     log.say("START", f"timing log: {csv_path}")
-    run(game, audio, hand, vision, log)
-    log.out(f"{len(log.rounds)} rounds logged to {csv_path}")
+    play_test = None
+    if args.play_test:
+        from control.play_test import PlayTest
+        play_test = PlayTest(args.person, REPO / config.log_dir / f"play_test_{stamp}.csv")
+        log.say("START", f"play test for {args.person}: after each round, type what you threw")
+    try:
+        run(game, audio, hand, vision, log,
+            after_round=play_test.after_round if play_test else None)
+        log.out(f"{len(log.rounds)} rounds logged to {csv_path}")
+    finally:
+        if play_test:
+            play_test.finish()  # the totals, also after Ctrl+C or an error
 
 
 if __name__ == "__main__":
