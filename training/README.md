@@ -1,6 +1,20 @@
 # training/
 
 Offline training on a laptop in Python. Produces the model that runs on the Pi.
+Nothing in this folder runs on the Pi.
+
+Files:
+- `baseline_lopo.py` – the vision baseline: HOG features + logistic regression,
+  scored leave-one-person-out on the clips in `data/raw/` (method and outputs in
+  its docstring). Results go to `results/vision_baseline_<date>/`
+- `test_baseline_lopo.py` – checks for it on made-up data
+- `requirements.txt` – Python dependencies for training
+
+Run from the repo root with the Anaconda Python (it has numpy, scikit-image,
+scikit-learn and matplotlib; the repo's `.venv` doesn't):
+
+    python training/baseline_lopo.py
+    python -m unittest discover -s training
 
 Planned files:
 - `dataset` – dataset loader for recorded clips and labels
@@ -8,4 +22,17 @@ Planned files:
 - `train` – training loop
 - `eval` – evaluation metrics and plots
 - `export` – export trained model for Pi inference
-- `requirements.txt` – Python dependencies for training
+
+## Known issues with the recorded data
+
+**`audio_onsets` in `tools/record_pi.py` clips don't mark the voice** (found
+2026-11-18, not fixed). In all 76 clips in `data/raw/` (p01, p02, p03, p05), the
+three `audio_onsets` (in the `.npz` and in `meta.jsonl`) are 1.021–1.027 s apart,
+in every clip. The chant's beats are 0.5 s apart (120 bpm) or 0.67 s (90 bpm, p05),
+so the onsets don't follow the player's voice. A likely cause, not verified:
+`pi/audio/trigger.py` ignores sound for `refractory=1.0` s after each onset and
+works in 16 ms blocks, so a sound that stays above its threshold fires again one
+or two blocks after every refractory period, i.e. every ~1.02 s. Don't use
+`audio_onsets` to line clips up; use the SHOOT cue (`cue_times`). That cue is
+when it was *sent* to the screen over Raspberry Pi Connect, and the display
+delay was never measured.
