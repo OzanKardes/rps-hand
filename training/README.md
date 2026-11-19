@@ -8,6 +8,11 @@ Files:
   scored leave-one-person-out on the clips in `data/raw/` (method and outputs in
   its docstring). Results go to `results/vision_baseline_<date>/`
 - `test_baseline_lopo.py` – checks for it on made-up data
+- `mark_landing.py` – when each throw lands (the hand stops and holds its
+  shape, before or after SHOOT), from frame-difference motion; method and
+  thresholds in its docstring. Writes `data/landing.csv` and prints
+  landing − SHOOT per person;
+  `--check <clip.npz>` saves a PNG to `results/landing_check/` to verify one by eye
 - `requirements.txt` – Python dependencies for training
 
 Run from the repo root with the Anaconda Python (it has numpy, scikit-image,
