@@ -13,6 +13,11 @@ Files:
   thresholds in its docstring. Writes `data/landing.csv` and prints
   landing − SHOOT per person;
   `--check <clip.npz>` saves a PNG to `results/landing_check/` to verify one by eye
+- `label_sheet.py` – label audit: one contact sheet per throw label in
+  `results/label_sheets/`, each clip's frame at landing (or SHOOT +300 ms)
+- `label_corrections.py` – applies `data/label_corrections.csv` (file,
+  old_label, new_label, reason) when clips are loaded; used by the three
+  scripts above. The raw clips are never renamed
 - `requirements.txt` – Python dependencies for training
 
 Run from the repo root with the Anaconda Python (it has numpy, scikit-image,

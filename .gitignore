@@ -27,11 +27,12 @@ env/
 *.onnx
 *.tflite
 
-# Data: ignore everything except data/README.md and data/sample/
+# Data: ignore everything (raw clips included) except the files re-included below
 data/**
 !data/README.md
 !data/sample/
 !data/sample/**
+!data/label_corrections.csv
 
 # Environment files / secrets
 .env

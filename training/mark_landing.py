@@ -5,6 +5,7 @@ Anaconda Python:
     python training/mark_landing.py                                     # -> data/landing.csv
     python training/mark_landing.py --check data/raw/p01/rock_000.npz   # PNG to check by eye
 
+Labels are the file names' with data/label_corrections.csv applied.
 For each rock/paper/scissors clip in data/raw/<person>/*.npz:
   1. Motion = mean absolute difference between consecutive frames (grey levels),
      timed halfway between the two frames, smoothed over 5 frames.
@@ -43,6 +44,8 @@ import csv
 from pathlib import Path
 
 import numpy as np
+
+from label_corrections import clip_label, load_corrections
 
 REPO = Path(__file__).resolve().parent.parent
 RAW = REPO / "data" / "raw"
@@ -109,9 +112,9 @@ def load(path):
 
 
 def mark_all():
-    rows = []
+    rows, corrections = [], load_corrections()
     for path in sorted(RAW.glob("*/*.npz")):
-        label = path.stem.rsplit("_", 1)[0]
+        label = clip_label(path, corrections)
         if label not in THROWS:
             continue
         frames, stamps, shoot = load(path)
@@ -201,7 +204,8 @@ def check(path):
     ax.legend(fontsize=8, loc="upper left", frameon=False, ncol=3)
     result = (f"landing {(land - shoot) * 1e3:+.0f} ms ({note})" if land is not None
               else f"no landing ({note}); frames centred on SHOOT")
-    fig.suptitle(f"{path.parent.name}/{path.name}: {result}", fontsize=12)
+    fig.suptitle(f"{path.parent.name}/{path.name} ({clip_label(path, load_corrections())}): "
+                 f"{result}", fontsize=12)
     fig.tight_layout()
 
     CHECK_DIR.mkdir(parents=True, exist_ok=True)

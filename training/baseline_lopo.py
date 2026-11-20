@@ -9,7 +9,9 @@ training/requirements.txt):
 Everything below was fixed before any result was seen:
   1. Each data/raw/<person>/<label>_<n>.npz is one recorded round. It is lined up
      on its SHOOT cue: the frame nearest each 20 ms step from SHOOT -0.5 s to
-     +0.9 s, averaged down from 320x240 to 160x120.
+     +0.9 s, averaged down from 320x240 to 160x120. Its label is the file name's,
+     unless data/label_corrections.csv corrects it (added 2026-11-19; the clips
+     are never renamed).
   2. Each frame becomes a HOG vector: the edge directions in 10x10-pixel cells,
      i.e. the outline of the hand, less sensitive to lighting than raw pixels.
   3. LOPO: train on 3 people, test on the 4th, all 4 ways. The classifier is
@@ -52,6 +54,8 @@ try:
 except ImportError as e:
     sys.exit(f"{e}. Run this with the Anaconda Python, or: pip install -r training/requirements.txt")
 
+from label_corrections import CORRECTIONS, clip_label, load_corrections
+
 REPO = Path(__file__).resolve().parent.parent
 RAW = REPO / "data" / "raw"
 RESULTS = REPO / "results"
@@ -88,12 +92,14 @@ def frame_features(frame):
     return hog(small, orientations=9, pixels_per_cell=(10, 10), cells_per_block=(2, 2))
 
 
-def load_clips(raw=RAW):
-    """Every clip in data/raw. Returns (clips, X): clips is a list of
-    (person, label, index); X[clip, time] is the HOG vector at TIMES[time]."""
+def load_clips(raw=RAW, corrections=None):
+    """Every clip in data/raw, with data/label_corrections.csv applied (unless
+    `corrections` is given). Returns (clips, X): clips is a list of (person, label,
+    index, file name); X[clip, time] is the HOG vector at TIMES[time]."""
+    corrections = load_corrections() if corrections is None else corrections
     clips, X = [], []
     for path in sorted(raw.glob("p*/*.npz")):
-        label, index = path.stem.rsplit("_", 1)
+        label, index = clip_label(path, corrections), path.stem.rsplit("_", 1)[1]
         if label not in LABELS:
             continue
         z = np.load(path, allow_pickle=False)
@@ -108,7 +114,7 @@ def load_clips(raw=RAW):
             continue
         frames = z["frames"]
         X.append(np.stack([frame_features(frames[i]) for i in idx]).astype(np.float32))
-        clips.append((path.parent.name, label, int(index)))
+        clips.append((path.parent.name, label, int(index), path.name))
     return clips, np.stack(X)
 
 
@@ -266,7 +272,8 @@ def main():
     started = time.time()
     out_dir = RESULTS / f"vision_baseline_{datetime.now():%Y%m%d-%H%M%S}"
     print(f"Loading {RAW} and computing HOG features...")
-    clips, X = load_clips()
+    corrections = load_corrections()
+    clips, X = load_clips(corrections=corrections)
     persons = np.array([c[0] for c in clips])
     y = np.array([LABELS.index(c[1]) for c in clips])
     loaded = time.time()
@@ -284,6 +291,8 @@ def main():
              "VISION BASELINE: HOG + logistic regression, leave one person out",
              f"Run {datetime.now():%Y-%m-%d %H:%M} with {python_line()}",
              f"Data: {len(clips)} clips ({counts}); {per_class}",
+             f"Label corrections ({CORRECTIONS.relative_to(REPO)}): "
+             + (", ".join(f"{f} -> {new}" for f, new in corrections.items()) or "none"),
              f"Each clip: one frame every 20 ms from SHOOT {TIMES[0]:+.1f} s to {TIMES[-1]:+.1f} s; "
              f"HOG of 160x120, {X.shape[2]} numbers per frame",
              NOT_TUNED,
@@ -297,12 +306,12 @@ def main():
     out_dir.mkdir(parents=True)
     with open(out_dir / "predictions.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(["window", "person", "label", "index"] + [f"p_{n}" for n in LABELS]
+        w.writerow(["window", "person", "file", "label", "index"] + [f"p_{n}" for n in LABELS]
                    + ["answer_4class", "answer_3class"])
         for window in WINDOWS:
             p, answer4, answer3 = clip_answers(results[window][0], window)
-            for (person, label, index), pc, a4, a3 in zip(clips, p, answer4, answer3):
-                w.writerow([window_name(window), person, label, index]
+            for (person, label, index, file), pc, a4, a3 in zip(clips, p, answer4, answer3):
+                w.writerow([window_name(window), person, file, label, index]
                            + [f"{v:.4f}" for v in pc] + [LABELS[a4], LABELS[a3]])
     with open(out_dir / "accuracy_over_time.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
