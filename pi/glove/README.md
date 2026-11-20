@@ -4,15 +4,20 @@ The opponent's sensor glove: a flex sensor on the index and the ring finger,
 read by an ADS1115 ADC over I2C, and turned into rock / paper / scissors with a
 confidence, a score per gesture and timestamps. Until the hardware arrives,
 everything runs and is tested on a laptop with a fake glove (the dry run).
-It is not plugged into the game yet: `main.py` doesn't use it.
+It is not plugged into the game yet: `main.py` doesn't use it. An MPU-6500 IMU
+on the hand is read too (see [The IMU](#the-imu-mpu-6500)), but nothing is
+detected from it yet.
 
 Files:
 - `ads1115.py` – the register-level ADS1115 driver (smbus2 only), with a dry run
+- `mpu6500.py` – the register-level MPU-6500 IMU driver (smbus2 only), with a
+  dry run, and `FakeMPU6500`: lies still, optionally with an arm pump on one axis
 - `fake_glove.py` – `FakeGlove`: plays paper → rock → scissors … with 100–200 ms
   ramps and a little noise, and can fake a fault; the same `read_volts()` as the driver
 - `flex.py` – the logic: calibration, bend, hysteresis, shape, confidence,
   scores, hold time, faults, and `Glove`, the background sampler with `latest()`
 - `tools/glove_live.py` – calibrate a person, and the live view
+- `tools/imu_live.py` – the IMU's live view and log
 - `tests/test_glove.py` – all of the above, on a pretend bus and a pretend clock
 
 ## Wiring
@@ -162,6 +167,72 @@ glove.stop()
 The lock is only held to swap in a finished reading, never while the ADC is
 read, so `latest()` returns at once even if the I2C bus hangs.
 
+## The IMU (MPU-6500)
+
+An MPU-6500 breakout (accel + gyro) on the same I2C bus as the ADS1115, at
+address 0x68. `i2cdetect -y 1` should list `68` next to `40` and `48`.
+
+| MPU-6500 pin | Goes to |
+|---|---|
+| VCC | Pi 3.3 V |
+| GND | Pi GND |
+| SCL | GPIO3 (SCL), shared with the ADS1115 |
+| SDA | GPIO2 (SDA), shared with the ADS1115 |
+| the rest (AD0, INT, NCS, FSYNC, ...) | not connected |
+
+Leaving the rest unconnected relies on the board's own resistors: AD0 pulled
+low (address 0x68; AD0 high would make it 0x69, `MPU6500(address=0x69)`) and
+NCS pulled high (I2C, not SPI). If `68` doesn't show up, check those two.
+
+**Orientation.** Pin row facing the wrist, chip side up (away from the hand),
+the arrow on the board pointing to the fingers. Then +z points away from the
+hand. To check it: hand flat, palm down and still, z reads about +1 g; point
+the fingers at the floor and the arrow's axis reads about −1 g.
+
+**Setup** (once, in `MPU6500()`): write PWR_MGMT_1 = 0x01, wait 100 ms, then
+WHO_AM_I (0x75) must be 0x70 (MPU-6500), 0x71 (MPU-9250) or 0x73 (MPU-9255),
+otherwise it stops with an error. Then:
+
+| Register | Value | Meaning |
+|---|---|---|
+| PWR_MGMT_1 (0x6B) | 0x01 | awake, clocked by the gyro's PLL |
+| CONFIG (0x1A) | 0x03 | gyro low-pass filter 41 Hz (5.9 ms delay), internal rate 1 kHz |
+| ACCEL_CONFIG2 (0x1D) | 0x03 | accel low-pass filter 44.8 Hz (4.88 ms delay). On this chip CONFIG doesn't filter the accel, and the reset value leaves it at 218 Hz |
+| SMPLRT_DIV (0x19) | 4 | 1 kHz / (1 + 4) = 200 Hz |
+| ACCEL_CONFIG (0x1C) | 0x08 | ±4 g: 8192 counts per g |
+| GYRO_CONFIG (0x1B) | 0x08 | ±500 deg/s: 65.5 counts per deg/s |
+
+The values were checked against the MPU-9250 Register Map (RM-MPU-9250A-00
+rev 1.6) and Product Specification (PS-MPU-9250A-01 rev 1.0), which describe
+the same accel/gyro chip.
+
+**Reading.** One 14-byte burst read from 0x3B: accel x, y, z, temperature,
+gyro x, y, z, each a signed 16-bit number, high byte first. One burst keeps
+all seven from the same sample. Temperature is count / 333.87 + 21 °C (not
+the MPU-6050's count / 340 + 36.53); it is the chip's own, a few degrees
+above the room. The chip only updates 200 times a
+second, so `imu_live.py` reads every 5 ms: reading faster would repeat samples.
+
+    python tools/imu_live.py                         # on the Pi; Ctrl+C to stop
+    python tools/imu_live.py --dry-run               # the fake IMU, lying still
+    python tools/imu_live.py --dry-run --pump        # ... pumping on z, 2 Hz, ±1 g (--pump x: on x)
+    python tools/imu_live.py --seconds 10 --log imu.csv
+
+A new line 5 times a second (from the dry run with `--pump`): accel, gyro,
+|accel| (1.000 g when still, whichever way up) and the measured sample rate.
+
+    accel -0.004 +0.001 +1.472 g | gyro   +0.19   +0.12   -0.22 deg/s | |a| 1.472 g | 200 Hz
+    accel +0.002 +0.003 +0.099 g | gyro   +0.19   -0.09   -0.00 deg/s | |a| 0.099 g | 200 Hz
+
+At the end it prints how many reads repeated the one before (all six axes
+identical: the chip had no new sample yet). A few are normal, since the Pi's
+clock and the chip's differ slightly; many mean the reads are too fast.
+
+The log (`--log`) has one row per sample: `t_ns` (`time.monotonic_ns()` just
+after the read; the chip took the sample up to 5 ms earlier, and its filters
+delay it by a further 5.9 ms for the gyro and 4.88 ms for the accel), `ax_g`,
+`ay_g`, `az_g`, `gx_dps`, `gy_dps`, `gz_dps`, `temp_c`.
+
 ## Measure on the Pi
 
 Once the glove is wired, measure and note down:
@@ -181,3 +252,7 @@ Once the glove is wired, measure and note down:
    100 kHz. Add `dtparam=i2c_arm_baudrate=400000` to `/boot/firmware/config.txt`
    and reboot (the ADS1115 and the PCA9685 both support 400 kHz). Then measure
    1–3 again.
+5. **The IMU and the glove together**: each IMU read is ~1.6 ms on a 100 kHz
+   bus, so 200 Hz takes about a third of the bus. Run `tools/imu_live.py` and
+   `tools/glove_live.py live` at once and compare both rates with each alone
+   (the IMU should stay at 200 Hz).
