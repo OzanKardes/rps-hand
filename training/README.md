@@ -21,12 +21,15 @@ Files:
 - `label_corrections.py` – applies `data/label_corrections.csv` (file,
   old_label, new_label, reason) when clips are loaded; used by the three
   scripts above. The raw clips are never renamed
+- `compare_baselines.py` – two `results/vision_baseline_<date>/` runs side by
+  side: accuracy per window and test person, and the clips whose answer changed
 - `requirements.txt` – Python dependencies for training
 
 Run from the repo root with the Anaconda Python (it has numpy, scikit-image,
 scikit-learn and matplotlib; the repo's `.venv` doesn't):
 
     python training/baseline_lopo.py
+    python training/compare_baselines.py results/vision_baseline_<old> results/vision_baseline_<new>
     python -m unittest discover -s training
 
 Planned files:
