@@ -33,6 +33,7 @@ data/**
 !data/sample/
 !data/sample/**
 !data/label_corrections.csv
+!data/hand_marks.csv
 
 # Environment files / secrets
 .env

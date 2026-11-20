@@ -12,7 +12,10 @@ Files:
   shape, before or after SHOOT), from frame-difference motion; method and
   thresholds in its docstring. Writes `data/landing.csv` and prints
   landing − SHOOT per person;
-  `--check <clip.npz>` saves a PNG to `results/landing_check/` to verify one by eye
+  `--check <clip.npz>` saves a PNG to `results/landing_check/` to verify one by eye;
+  `--mark <clip.npz>` steps through the frames to mark "shape readable" (R) and
+  "shape complete" (C) by hand into `data/hand_marks.csv`; `--compare` prints
+  detector landing minus those "complete" marks
 - `label_sheet.py` – label audit: one contact sheet per throw label in
   `results/label_sheets/`, each clip's frame at landing (or SHOOT +300 ms)
 - `label_corrections.py` – applies `data/label_corrections.csv` (file,

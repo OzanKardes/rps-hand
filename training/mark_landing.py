@@ -1,9 +1,17 @@
 """Mark when each throw lands: the moment the hand stops moving and holds its shape.
 
-Laptop only: numpy, plus matplotlib for --check. Run from the repo root with the
-Anaconda Python:
+Laptop only: numpy, plus matplotlib for --check and --mark. Run from the repo root
+with the Anaconda Python:
     python training/mark_landing.py                                     # -> data/landing.csv
     python training/mark_landing.py --check data/raw/p01/rock_000.npz   # PNG to check by eye
+    python training/mark_landing.py --mark data/raw/p01/rock_000.npz    # mark it by hand
+    python training/mark_landing.py --compare                           # detector vs hand marks
+
+--mark opens the clip at SHOOT -700 ms. Left/right step one frame (~7 ms),
+shift+left/right ten; R marks "shape readable", C "shape complete", Q quits. Each
+press appends a row to data/hand_marks.csv straight away; per clip, the latest
+mark of each kind counts. The detector's landing isn't shown, so it can't steer
+the marks. --compare prints detector landing minus the "complete" mark.
 
 Labels are the file names' with data/label_corrections.csv applied.
 For each rock/paper/scissors clip in data/raw/<person>/*.npz:
@@ -41,6 +49,7 @@ measured, so the player saw it somewhat later.
 
 import argparse
 import csv
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -51,7 +60,12 @@ REPO = Path(__file__).resolve().parent.parent
 RAW = REPO / "data" / "raw"
 OUT_CSV = REPO / "data" / "landing.csv"
 CHECK_DIR = REPO / "results" / "landing_check"
+MARKS_CSV = REPO / "data" / "hand_marks.csv"
 THROWS = ("rock", "paper", "scissors")
+MARK_FIELDS = ("person", "file", "label", "mark", "frame", "t", "ms_after_shoot", "marked_at")
+MARK_START_S = -0.700   # --mark opens on the frame nearest SHOOT -700 ms
+MARK_KEYS = {"r": "readable", "R": "readable", "c": "complete", "C": "complete"}
+STEPS = {"left": -1, "right": 1, "shift+left": -10, "shift+right": 10}
 
 SMOOTH_FRAMES = 5       # ~34 ms at 147 fps; centred, so it doesn't shift the landing time
 FLOOR_PERCENTILE = 10   # every clip has still stretches (before the chant, the hold); unlike
@@ -216,12 +230,120 @@ def check(path):
     print(f"{path.parent.name}/{path.name}: {result}\nSaved {out.relative_to(REPO)}")
 
 
+def latest_marks():
+    """{(person, file): {"readable": row, "complete": row}}: the last mark of each kind wins."""
+    marks = {}
+    if MARKS_CSV.exists():
+        with open(MARKS_CSV, newline="", encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                marks.setdefault((row["person"], row["file"]), {})[row["mark"]] = row
+    return marks
+
+
+def append_mark(row):
+    new = not MARKS_CSV.exists()
+    with open(MARKS_CSV, "a", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=MARK_FIELDS)
+        if new:
+            w.writeheader()
+        w.writerow(row)
+
+
+def mark(path):
+    import matplotlib.pyplot as plt
+
+    path = Path(path)
+    frames, stamps, shoot = load(path)
+    if shoot is None:
+        raise SystemExit(f"{path}: the SHOOT cue was never shown")
+    person, label = path.parent.name, clip_label(path, load_corrections())
+    done = {kind: float(row["ms_after_shoot"])
+            for kind, row in latest_marks().get((person, path.name), {}).items()}
+    state = {"i": int(np.abs(stamps - (shoot + MARK_START_S)).argmin())}
+
+    fig, ax = plt.subplots(figsize=(8, 6.8))
+    handler = getattr(fig.canvas.manager, "key_press_handler_id", None)
+    if handler is not None:  # matplotlib's own shortcuts use the arrows, r and c
+        fig.canvas.mpl_disconnect(handler)
+    image = ax.imshow(frames[state["i"]], cmap="gray", vmin=0, vmax=255)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    fig.text(0.5, 0.03, "←/→ 1 frame    shift+←/→ 10 frames    R shape readable    "
+             "C shape complete    Q quit", ha="center", fontsize=9)
+
+    def redraw():
+        i = state["i"]
+        image.set_data(frames[i])
+        marked = "    ".join(f"{kind} at SHOOT {ms:+.0f} ms" for kind, ms in done.items())
+        ax.set_title(f"{person}/{path.name} ({label})    frame {i}    SHOOT "
+                     f"{(stamps[i] - shoot) * 1e3:+.0f} ms\n{marked or 'not marked yet'}",
+                     fontsize=10)
+        fig.canvas.draw_idle()
+
+    def on_key(event):
+        i = state["i"]
+        if event.key in STEPS:
+            state["i"] = int(np.clip(i + STEPS[event.key], 0, len(frames) - 1))
+        elif event.key in MARK_KEYS:
+            kind, ms = MARK_KEYS[event.key], (stamps[i] - shoot) * 1e3
+            append_mark({"person": person, "file": path.name, "label": label, "mark": kind,
+                         "frame": i, "t": f"{stamps[i]:.4f}", "ms_after_shoot": f"{ms:.0f}",
+                         "marked_at": datetime.now().isoformat(timespec="seconds")})
+            done[kind] = ms
+            print(f"{kind}: frame {i}, SHOOT {ms:+.0f} ms -> {MARKS_CSV.relative_to(REPO)}")
+        elif event.key in ("q", "Q", "escape"):
+            plt.close(fig)
+            return
+        redraw()
+
+    fig.canvas.mpl_connect("key_press_event", on_key)
+    redraw()
+    plt.show()
+
+
+def compare():
+    marked = [(key, m["complete"]) for key, m in sorted(latest_marks().items()) if "complete" in m]
+    if not marked:
+        raise SystemExit(f"No 'complete' marks in {MARKS_CSV.relative_to(REPO)} yet: "
+                         f"use --mark <file>")
+    diffs, unsettled = [], 0
+    print("detector landing - your 'complete' mark (ms); negative = the detector is earlier")
+    for (person, file), row in marked:
+        frames, stamps, shoot = load(RAW / person / file)
+        t, _, s = motion(frames, stamps)
+        land, _, _ = find_landing(t, s, shoot)
+        you = (float(row["t"]) - shoot) * 1e3
+        if land is None:
+            unsettled += 1
+            print(f"  {person}/{file:<17} you {you:+5.0f}   detector: not settled")
+            continue
+        diffs.append((land - shoot) * 1e3 - you)
+        print(f"  {person}/{file:<17} you {you:+5.0f}   detector {(land - shoot) * 1e3:+5.0f}"
+              f"   difference {diffs[-1]:+5.0f}")
+    if diffs:
+        d = np.array(diffs)
+        print(f"\n{len(d)} clips: median {np.median(d):+.0f} ms, IQR {np.percentile(d, 25):+.0f} "
+              f"to {np.percentile(d, 75):+.0f} ms (frames are ~7 ms apart)")
+    if unsettled:
+        print(f"Left out, as the detector found no landing: {unsettled} marked clip(s)")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Mark when each throw lands.")
-    parser.add_argument("--check", metavar="FILE",
-                        help="save a PNG of 8 frames around FILE's landing plus its motion curve")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--check", metavar="FILE",
+                       help="save a PNG of 8 frames around FILE's landing plus its motion curve")
+    group.add_argument("--mark", metavar="FILE",
+                       help="step through FILE's frames and mark 'shape readable' (R) and "
+                            "'shape complete' (C) by hand")
+    group.add_argument("--compare", action="store_true",
+                       help="detector landing minus your 'complete' marks, over all marked clips")
     args = parser.parse_args()
     if args.check:
         check(args.check)
+    elif args.mark:
+        mark(args.mark)
+    elif args.compare:
+        compare()
     else:
         mark_all()
