@@ -8,6 +8,14 @@ Files:
   scored leave-one-person-out on the clips in `data/raw/` (method and outputs in
   its docstring). Results go to `results/vision_baseline_<date>/`
 - `test_baseline_lopo.py` – checks for it on made-up data
+- `vision_v2_lopo.py` – follow-up to the baseline, same clips, windows, LOPO
+  protocol and leak check (imported from `baseline_lopo.py`): a learning curve
+  (training on 1, 2 or 3 people) and three feature variants (per-clip histogram
+  equalisation, difference vs the frame at SHOOT −0.5 s, and that difference
+  stacked over 3 frames 40 ms apart), each compared with the baseline per window
+  and over time. Method in its docstring; results go to `results/vision_v2_<date>/`
+  (`summary.md`, CSVs, PNGs)
+- `test_vision_v2_lopo.py` – checks for it on made-up data
 - `mark_landing.py` – when each throw lands (the hand stops and holds its
   shape, before or after SHOOT), from frame-difference motion; method and
   thresholds in its docstring. Writes `data/landing.csv` and prints
@@ -29,6 +37,7 @@ Run from the repo root with the Anaconda Python (it has numpy, scikit-image,
 scikit-learn and matplotlib; the repo's `.venv` doesn't):
 
     python training/baseline_lopo.py
+    python training/vision_v2_lopo.py
     python training/compare_baselines.py results/vision_baseline_<old> results/vision_baseline_<new>
     python -m unittest discover -s training
 

@@ -86,16 +86,32 @@ def frames_nearest(timestamps, shoot, times=TIMES):
     return after - before_is_closer
 
 
-def frame_features(frame):
-    """One 240x320 greyscale frame -> its HOG vector."""
-    small = frame.reshape(120, 2, 160, 2).mean(axis=(1, 3))  # average each 2x2 block: 160x120
+def downsample(frame):
+    """One 240x320 greyscale frame -> 120x160, each 2x2 block averaged."""
+    return frame.reshape(120, 2, 160, 2).mean(axis=(1, 3))
+
+
+def hog_features(small):
+    """One 120x160 image -> its HOG vector."""
     return hog(small, orientations=9, pixels_per_cell=(10, 10), cells_per_block=(2, 2))
 
 
-def load_clips(raw=RAW, corrections=None):
+def frame_features(frame):
+    """One 240x320 greyscale frame -> its HOG vector."""
+    return hog_features(downsample(frame))
+
+
+def hog_frames(small_frames):
+    """One clip's 120x160 frames -> X[time], the HOG vector of each (the baseline)."""
+    return np.stack([hog_features(f) for f in small_frames]).astype(np.float32)
+
+
+def load_clips(raw=RAW, corrections=None, times=TIMES, features=hog_frames):
     """Every clip in data/raw, with data/label_corrections.csv applied (unless
     `corrections` is given). Returns (clips, X): clips is a list of (person, label,
-    index, file name); X[clip, time] is the HOG vector at TIMES[time]."""
+    index, file name); X[clip] is `features` of the clip's frames nearest SHOOT +
+    `times`, each averaged down to 120x160. By default X[clip, time] is the HOG
+    vector at TIMES[time]."""
     corrections = load_corrections() if corrections is None else corrections
     clips, X = [], []
     for path in sorted(raw.glob("p*/*.npz")):
@@ -108,12 +124,12 @@ def load_clips(raw=RAW, corrections=None):
             print(f"  skipped {path.name}: the SHOOT cue was never shown")
             continue
         shoot = cues[3]
-        idx = frames_nearest(stamps, shoot)
-        if np.abs(stamps[idx] - (shoot + TIMES)).max() > 0.01:
+        idx = frames_nearest(stamps, shoot, times)
+        if np.abs(stamps[idx] - (shoot + times)).max() > 0.01:
             print(f"  skipped {path.name}: no frame within 10 ms of some SHOOT + t")
             continue
         frames = z["frames"]
-        X.append(np.stack([frame_features(frames[i]) for i in idx]).astype(np.float32))
+        X.append(features(np.stack([downsample(frames[i]) for i in idx])))
         clips.append((path.parent.name, label, int(index), path.name))
     return clips, np.stack(X)
 
@@ -125,22 +141,31 @@ def in_window(window):
     return (TIMES >= window[0] - 1e-9) & (TIMES <= window[1] + 1e-9)
 
 
+def fit_predict(X, y, train, test, window, rng=None):
+    """Train on the frames inside `window` of the clips in `train` (a boolean mask),
+    then return probs[clip, time, class] for the clips in `test`. With rng, the
+    training labels are shuffled (clip by clip) first: the leak check."""
+    inside = in_window(window)
+    _, n_times, n_features = X.shape
+    train_labels = y[train] if rng is None else rng.permutation(y[train])
+    if len(set(train_labels)) != len(LABELS):
+        raise ValueError("every class must be in the training clips")
+    model = make_pipeline(StandardScaler(), LogisticRegression(C=C, max_iter=3000))
+    model.fit(X[train][:, inside].reshape(-1, n_features),
+              np.repeat(train_labels, inside.sum()))  # every frame keeps its clip's label
+    return model.predict_proba(X[test].reshape(-1, n_features)).reshape(
+        test.sum(), n_times, len(LABELS))
+
+
 def lopo(X, y, persons, window, rng=None):
     """Train on the other people's frames inside `window`, test on each person in
     turn. Returns probs[clip, time, class] for every clip, each from the model that
     never saw its person. With rng, the training labels are shuffled (clip by
     clip) first: the leak check."""
-    inside = in_window(window)
-    n_clips, n_times, n_features = X.shape
-    probs = np.zeros((n_clips, n_times, len(LABELS)))
+    probs = np.zeros((X.shape[0], X.shape[1], len(LABELS)))
     for person in sorted(set(persons)):
         test = persons == person
-        train_labels = y[~test] if rng is None else rng.permutation(y[~test])
-        model = make_pipeline(StandardScaler(), LogisticRegression(C=C, max_iter=3000))
-        model.fit(X[~test][:, inside].reshape(-1, n_features),
-                  np.repeat(train_labels, inside.sum()))  # every frame keeps its clip's label
-        probs[test] = model.predict_proba(X[test].reshape(-1, n_features)).reshape(
-            test.sum(), n_times, len(LABELS))
+        probs[test] = fit_predict(X, y, ~test, test, window, rng)
     return probs
 
 
