@@ -7,7 +7,9 @@ PlayTest.after_round(), which:
      SHOOT (negative = before it); or why it fell back, or why the round was aborted
   2. asks what you really threw (r / p / s, Enter to skip) and prints WIN, LOSS or
      DRAW for the hand
-  3. adds a row to results/play_test_<date>.csv (columns in FIELDS)
+  3. adds a row to results/play_test_<date>.csv (columns in FIELDS). With --glove,
+     the row also has what the camera and the glove each said at the commit, and
+     the fused probabilities the hand acted on (control/README.md lists them)
 finish() prints the totals; main.py calls it at the end (Ctrl+C, or the end of a
 recording).
 
@@ -19,6 +21,7 @@ import csv
 import statistics
 from pathlib import Path
 
+from config import GESTURES
 from control.decision import BEATS
 
 THROWS = {"r": "rock", "p": "paper", "s": "scissors"}
@@ -28,9 +31,29 @@ ABORTED = {  # Round.outcome of a round that ended early -> why, in words
     "chant_restarted": "the chant started again before SHOOT",
     "interrupted": "stopped before the round was over",
 }
+LABELS = GESTURES + ("none",)
+FUSION_FIELDS = ([f"cam_p_{k}" for k in LABELS] + [f"glove_p_{g}" for g in GESTURES]
+                 + ["glove_conf", "glove_fault"] + [f"fused_p_{k}" for k in LABELS])
 FIELDS = ["person", "round", "vision_guess", "confidence", "decided_vs_shoot_ms",
-          "hand_move", "real_throw", "correct", "result", "note"]
+          "hand_move", "real_throw", "correct", "result", "note"] + FUSION_FIELDS
 RULE = "=" * 78
+
+
+def fusion_columns(r):
+    """The camera, glove and fused columns of a round: what each said at the commit.
+    Without a glove only the camera's are filled (from the reading the hand acted on)."""
+    def probs(prefix, values, keys):
+        return {f"{prefix}_{k}": f"{values[k]:.3f}" if values else "" for k in keys}
+
+    d, f = r.decision, r.fusion
+    camera = f.camera if f else (d.reading if d else None)
+    glove = f.glove if f else None
+    fused = f.reading if f else None
+    return {**probs("cam_p", camera.probs if camera else None, LABELS),
+            **probs("glove_p", glove.scores if glove else None, GESTURES),
+            "glove_conf": f"{glove.confidence:.2f}" if glove else "",
+            "glove_fault": f.glove_fault if f else "",
+            **probs("fused_p", fused.probs if fused else None, LABELS)}
 
 
 def hand_result(move, throw):
@@ -42,10 +65,11 @@ def hand_result(move, throw):
 
 class PlayTest:
     """Shows, asks about and logs each round. ask and out are input() and print()
-    normally; the tests pass their own."""
+    normally; the tests pass their own. guesser names what makes the guess in the
+    totals: "camera", or "camera+glove" with --glove."""
 
-    def __init__(self, person, csv_path, ask=input, out=print):
-        self.person, self.csv_path = person, Path(csv_path)
+    def __init__(self, person, csv_path, ask=input, out=print, guesser="camera"):
+        self.person, self.csv_path, self.guesser = person, Path(csv_path), guesser
         self.ask, self.out = ask, out
         self.rows = []  # every row written, for finish()
         self.csv_path.parent.mkdir(parents=True, exist_ok=True)
@@ -62,7 +86,8 @@ class PlayTest:
                "decided_vs_shoot_ms": round((d.t - r.pred) * 1000) if d else "",
                "hand_move": d.move if d else "", "real_throw": "", "correct": "",
                "result": "aborted" if why_aborted else "skipped",
-               "note": why_aborted or (f"fallback: {d.fallback}" if d.fallback else "")}
+               "note": why_aborted or (f"fallback: {d.fallback}" if d.fallback else ""),
+               **fusion_columns(r)}
         self.out(RULE)
         self.out(self.line(r, row))
         self.out(RULE)
@@ -79,17 +104,18 @@ class PlayTest:
             self._save(row)
         if throw:
             self.out(f"  -> {row['result'].upper()} for the hand ({d.move} against your "
-                     f"{throw}); the camera was {'right' if guess == throw else 'wrong'}")
+                     f"{throw}); the {self.guesser} was {'right' if guess == throw else 'wrong'}")
 
     def line(self, r, row):
         """The one line that sums up the round."""
         if row["result"] == "aborted":
             return f"ROUND {r.number}  ABORTED: {row['note']}"
         d = r.decision
+        who = r.fusion.source if r.fusion and r.fusion.source else "camera"
         if row["vision_guess"]:
-            seen, hand = f"camera: {row['vision_guess'].upper()} ({row['confidence']})", ""
+            seen, hand = f"{who}: {row['vision_guess'].upper()} ({row['confidence']})", ""
         else:
-            seen, hand = f"camera: no usable guess ({d.fallback})", " (fallback)"
+            seen, hand = f"{who}: no usable guess ({d.fallback})", " (fallback)"
         return (f"ROUND {r.number}  {seen}  ->  hand: {d.move.upper()}{hand}  |  "
                 f"decided {row['decided_vs_shoot_ms']:+d} ms vs SHOOT")
 
@@ -110,7 +136,7 @@ class PlayTest:
             right = sum(row["correct"] == "yes" for row in answered)
             fallbacks = sum(not row["vision_guess"] for row in answered)
             results = [row["result"] for row in answered]
-            lines.append(f"  camera accuracy   {right}/{n} = {right / n:.0%}"
+            lines.append(f"  {self.guesser + ' accuracy':<17} {right}/{n} = {right / n:.0%}"
                          + (f" (its {fallbacks} fallbacks count as wrong)" if fallbacks else ""))
             lines.append(f"  hand win rate     {results.count('win')}/{n} = "
                          f"{results.count('win') / n:.0%} ({results.count('draw')} draws, "

@@ -4,7 +4,9 @@ The opponent's sensor glove: a flex sensor on the index and the ring finger,
 read by an ADS1115 ADC over I2C, and turned into rock / paper / scissors with a
 confidence, a score per gesture and timestamps. Until the hardware arrives,
 everything runs and is tested on a laptop with a fake glove (the dry run).
-It is not plugged into the game yet: `main.py` doesn't use it.
+In the game it is off unless `main.py` is given `--glove fake` or `--glove live
+--glove-pid p01`; then `pi/fusion.py` combines it with the camera
+(`pi/control/README.md`, "Camera + glove").
 
 Files:
 - `ads1115.py` – the register-level ADS1115 driver (smbus2 only), with a dry run

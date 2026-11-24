@@ -23,6 +23,7 @@ class Round:
     first_readable: float | None = None  # capture time of the first frame showing the throw
     readable_label: str = ""
     decision: object = None             # control.decision.Decision
+    fusion: object = None               # fusion.Fused at the commit (None with --glove off)
     vision_fps: float | None = None     # the frame rate the policy measured, at the commit
     throw_sent: float | None = None     # when hand.throw() was called
     est_finish: float | None = None     # throw_sent + hand.estimated_move_time_s()

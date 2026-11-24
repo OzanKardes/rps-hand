@@ -22,6 +22,7 @@ Files:
 - `round_log.py` – console lines, and a CSV row + summary per round
 - `play_test.py` – `main.py --play-test`: after each round, ask what the player
   really threw and score the camera (below)
+- `../fusion.py` – camera + glove → the one reading the policy acts on (below)
 
 ## The game
 
@@ -57,6 +58,43 @@ The holds are counted in frames at the frame rate the policy measures each
 round (the median gap between new frames): 25 ms is 3 frames at 120 fps, 4 at
 the camera's 147. So they stay the same in ms if the model runs slower than
 the camera.
+
+**Camera + glove (`--glove fake|live`, `pi/fusion.py`).** With a glove, every
+poll combines `vision.latest()` with `glove.latest()`, and `HoldPolicy` acts on
+the result exactly as it would on a camera reading (same holds, same checks):
+- the glove is left out, so the camera's reading is used unchanged, if it is
+  faulted (a wiring fault on either finger, an I2C error, no sample yet, or a
+  sample older than `stale_ms`) or its confidence is below `glove_min_conf` (0.3);
+- if the camera has no prediction (`latest()` is None), the glove decides alone;
+- otherwise `fused ∝ camera × max(glove, glove_floor) ^ glove_weight` per
+  gesture, renormalised (defaults 0.05 and 1.0). The camera's `none` share is
+  kept: the glove can't tell whether a hand is in view. The fused reading keeps
+  the camera frame's `t_capture`, so the holds still count camera frames.
+
+Why the floor and the weight: the glove's scores are sharp, not calibrated
+probabilities. They come from two fingers through a fixed formula, so a fully
+open hand scores rock ~0.02 (exactly 0 at the clamp) however unsure the reading
+really is. Multiplied in raw, a confident glove outvoted a confident camera
+(camera rock 0.92 × glove paper 0.91 gave paper 0.62), and a 0 vetoed that
+gesture outright. `glove_floor` stops any one glove score ruling a gesture out;
+`glove_weight` below 1 softens the glove (0 ignores it), above 1 sharpens it.
+Both are in `pi/config.py`, next to `glove_min_conf`; tune them on play-test
+logs. Agreement makes the reading surer; disagreement makes it less sure (it can
+drop below `min_confidence`, so the hand falls back), and the surer of the two
+can win. The DECIDE line shows both, e.g.
+`camera paper 0.55 + glove paper 0.80 (conf 0.90) -> paper 0.80`.
+
+**When a decision can come.** From beat 3 (`Game._arm()`) the policy is polled.
+Paper and scissors have no earlier limit than their hold (`hold_ms`): seen
+from the first frames, they commit ~20 ms after beat 3 is reported, i.e. about
+one beat minus ~90 ms before `pred` (−390 ms at 0.5 s beats). Rock only counts on
+readings captured once SHOOT is confirmed (`shows_throw()` in `decision.py`)
+and then needs `rock_hold_ms`, so the earliest rock is ~confirmed + 92–95 ms
+(the hold counts frames, the first at 0 ms). The deadline is `pred +
+deadline_ms`. An early decision doesn't throw early: the hand waits so it
+lands at `pred` (`_commit()`).
+`--glove fake` plays its own throws, unrelated to the fake camera: it checks
+the wiring, not the accuracy.
 
 The hand throws at once, unless that would land it before `pred` (an early
 commit waits). All settings are in `pi/config.py`; the defaults are placeholders
@@ -94,7 +132,7 @@ the same as in the recording); differences are in ms.
 | `sh_s`, `vowel_s`, `confirmed_s` | the "sh" of "shoot", its vowel (beat 4), when SHOOT was confirmed |
 | `first_readable_s`, `readable_gesture` | the first frame that showed the throw (rock: only after SHOOT) |
 | `commit_s`, `commit_how` | when the policy committed, and why |
-| `gesture`, `confidence`, `vision_age_ms`, `p_*` | the reading it committed on |
+| `gesture`, `confidence`, `vision_age_ms`, `p_*` | the reading it committed on (with `--glove`: the fused reading; the play-test CSV has the camera and glove apart) |
 | `vision_fps` | the frame rate the policy got frames at this round (used for the holds) |
 | `fallback`, `move` | why the fallback was used (if it was), and the move thrown |
 | `throw_s`, `est_finish_s` | `hand.throw()` sent; + `estimated_move_time_s()` |
@@ -125,13 +163,21 @@ anything heard while it is open is thrown away. Each round is added to
 | Column | Meaning |
 |---|---|
 | `person`, `round` | from `--person`; the round number in the game log |
-| `vision_guess`, `confidence` | the camera's reading the hand acted on (empty after a fallback) |
+| `vision_guess`, `confidence` | the reading the hand acted on (empty after a fallback): the camera's, or the fused one with `--glove` |
 | `decided_vs_shoot_ms` | when it committed, from the predicted SHOOT (negative = before) |
 | `hand_move` | the counter the hand threw |
 | `real_throw` | what you typed (empty if skipped) |
 | `correct` | yes / no (a fallback counts as no); empty if skipped |
 | `result` | win / loss / draw for the hand, or skipped / aborted |
 | `note` | why it fell back, or why the round was aborted |
+| `cam_p_rock` … `cam_p_none` | the camera's probabilities at the commit |
+| `glove_p_rock`, `glove_p_paper`, `glove_p_scissors` | the glove's scores at the commit (empty without `--glove`) |
+| `glove_conf`, `glove_fault` | the glove's confidence, and why it was faulted (empty if it wasn't) |
+| `fused_p_rock` … `fused_p_none` | what the hand acted on (= the camera's if the glove was left out; empty without `--glove`) |
+
+With `--glove`, `vision_guess`, `confidence` and `correct` are about the fused
+reading, the round line says `camera+glove:` (or `glove:` with no camera) and
+the totals say "camera+glove accuracy".
 
 Ctrl+C prints the totals: rounds, the camera's accuracy and the hand's win rate
 (over the rounds you answered), and the median and worst (latest) decision time

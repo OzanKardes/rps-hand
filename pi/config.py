@@ -83,8 +83,21 @@ class Config:
     glove_rock_hold_ms: float = 100
     # A shape only counts as held while the confidence is at least this. Below
     # it (a finger near the middle, i.e. moving) the hold restarts, and a decided
-    # shape goes back to undecided until it has held again.
+    # shape goes back to undecided until it has held again. Below it the game
+    # also leaves the glove out of the decision (fusion.py, main.py --glove).
     glove_min_conf: float = 0.3
+    # Camera + glove (fusion.py): fused ~ camera * max(glove, glove_floor) ** glove_weight,
+    # renormalised. The glove's scores are sharp, not calibrated probabilities: they
+    # come from two fingers through a fixed formula (flex.scores_of), so a hand held
+    # fully open scores rock ~0.02, and exactly 0 at the clamp, however unsure the
+    # reading really is. Multiplied in as they are, they outvote a confident camera,
+    # and a 0 vetoes that gesture whatever the camera sees.
+    # glove_floor: no glove score counts as less than this, so no single glove score
+    # can rule a gesture out. glove_weight: how far to trust the scores; 1 = as they
+    # are, below 1 softens them (0 = ignore the glove), above 1 sharpens them.
+    # Tune both on play-test logs (the cam_p_*, glove_p_* and real_throw columns).
+    glove_weight: float = 1.0
+    glove_floor: float = 0.05
     # A reading outside this range is a wiring fault on that finger, and it is
     # never classified. Below: the flex sensor is disconnected (the 47k pulls the
     # input to 0 V). Above: the 47k is missing (the input floats up to 3.3 V).
@@ -117,6 +130,10 @@ class Config:
             raise ValueError("need 0 <= glove_straight_below < glove_bent_above <= 1")
         if not 0 <= self.glove_min_conf <= 1:
             raise ValueError("glove_min_conf must be 0..1")
+        if not self.glove_weight >= 0:
+            raise ValueError("glove_weight must be 0 or more")
+        if not 0 <= self.glove_floor < 1:
+            raise ValueError("glove_floor must be 0 or more, and below 1")
         if not self.glove_fault_low_v < self.glove_fault_high_v:
             raise ValueError("need glove_fault_low_v < glove_fault_high_v")
 

@@ -1,18 +1,21 @@
-"""Shared pieces for the tests: scripted audio, a chant builder and a game factory.
+"""Shared pieces for the tests: scripted audio, a scripted glove, a chant builder
+and a game factory.
 
 Everything runs on a SimClock, so a round takes milliseconds and times are exact.
 """
 
+import math
 import random
 from collections import deque
 from types import SimpleNamespace
 
 from clock import SimClock
-from config import Config
+from config import GESTURES, Config
 from control.decision import make_policy
 from control.fake_hand import FakeHand
 from control.round_log import RoundLog
 from control.state_machine import Game, run
+from glove.flex import FINGERS, NO_INFORMATION, GloveReading
 from vision.fake_vision import FakeVision
 
 # How cadence.py reports a chant (measured on the laptop clips):
@@ -53,6 +56,58 @@ class ScriptedAudio:
         return None
 
 
+RING_FAULT = "0.02 V < 0.3 V: sensor disconnected?"
+
+
+def glove_reading(shape, score=0.8, confidence=0.9, t=0.0):
+    """A GloveReading sampled at t (seconds): `shape` gets `score` and the other two
+    gestures share the rest. shape "fault": the ring sensor is disconnected, so the
+    scores carry no information (as flex.Glove reports it)."""
+    t_ns = math.floor(t * 1e9)  # never a hair after t, so it is never "from the future"
+    if shape == "fault":
+        faults, scores = {"index": "", "ring": RING_FAULT}, dict(NO_INFORMATION)
+    else:
+        faults = {finger: "" for finger in FINGERS}
+        scores = {g: score if g == shape else (1 - score) / 2 for g in GESTURES}
+    return GloveReading(t_ns, {finger: 1.5 for finger in FINGERS}, faults,
+                        {finger: 0.5 for finger in FINGERS}, {finger: "bent" for finger in FINGERS},
+                        shape, confidence, scores, t_ns, None, None, 200.0)
+
+
+class ScriptedGlove:
+    """Stands in for glove.flex.Glove on a SimClock. rows: (time_s, shape, score,
+    confidence), as in glove_reading(). latest() is a fresh sample of the newest row
+    that has started (None before the first), like the real glove's ~200 Hz."""
+
+    def __init__(self, clock, rows):
+        self.clock, self.rows = clock, sorted(rows, key=lambda row: row[0])
+        self.started = self.stopped = False
+
+    def start(self):
+        self.started = True
+
+    def stop(self):
+        self.stopped = True
+
+    def latest(self):
+        now = self.clock.now()
+        rows = [row for row in self.rows if row[0] <= now]
+        return glove_reading(*rows[-1][1:], t=now) if rows else None
+
+
+class NoVision:
+    """A camera that never has a prediction: latest() is always None."""
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def latest(self):
+        return None
+
+
 def chant(start=1.0, gap=0.5, fourth="shoot"):
     """One round as cadence.py reports it. Returns (items, pred, confirmed_at).
 
@@ -74,10 +129,12 @@ def chant(start=1.0, gap=0.5, fourth="shoot"):
     return items, pred, confirmed
 
 
-def make_game(script, audio_items, vision=None, **config_changes):
+def make_game(script, audio_items, vision=None, glove_rows=None, **config_changes):
     """A Game with FakeHand, scripted FakeVision and ScriptedAudio on one SimClock.
 
-    script: FakeVision rows (time_s, label, confidence); config_changes: Config fields.
+    script: FakeVision rows (time_s, label, confidence); glove_rows: ScriptedGlove
+    rows (time_s, shape, score, confidence), or None for no glove (--glove off);
+    config_changes: Config fields.
     """
     config = Config(**{"seed": 1, **config_changes})
     clock = SimClock()
@@ -87,9 +144,11 @@ def make_game(script, audio_items, vision=None, **config_changes):
     if vision is None:
         vision = FakeVision("scripted", script, config, clock, t0=0.0,
                             say=lambda message: log.say("VISION", message))
-    game = Game(hand, vision, make_policy(config, random.Random(config.seed)), log, config, clock)
+    glove = None if glove_rows is None else ScriptedGlove(clock, glove_rows)
+    game = Game(hand, vision, make_policy(config, random.Random(config.seed)), log, config, clock,
+                glove=glove)
     audio = ScriptedAudio(clock, audio_items)
-    return SimpleNamespace(game=game, hand=hand, vision=vision, log=log, clock=clock,
+    return SimpleNamespace(game=game, hand=hand, vision=vision, glove=glove, log=log, clock=clock,
                            audio=audio, lines=lines, config=config)
 
 

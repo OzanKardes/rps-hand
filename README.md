@@ -78,6 +78,10 @@ venv active:
     # score the camera: after each round, type what you really threw
     python pi/main.py --vision real --audio live --hand fake --play-test --person p01
 
+    # decide from the camera and the sensor glove together (pi/fusion.py)
+    python pi/main.py --vision real --glove live --glove-pid p01
+    python pi/main.py --audio file data/laptop_audio/p00/voice_20261111-190512.wav --vision-mode scripted --glove fake
+
 | Flag | Choices | Default |
 |---|---|---|
 | `--vision` | `fake`, `real` | `fake` |
@@ -88,6 +92,8 @@ venv active:
 | `--policy` | `hold` (read the throw as it forms), `fixed` | `hold` |
 | `--play-test` | ask what you threw after each round and score the camera (`pi/control/README.md`, "Play test") | off |
 | `--person` | participant ID for `--play-test`, e.g. `p01` | – |
+| `--glove` | `off`, `fake` (the fake glove plays throws by itself), `live` (the ADS1115 on I2C bus 1), fused with the camera (`pi/control/README.md`, "Camera + glove") | `off` |
+| `--glove-pid` | whose glove calibration (`data/glove_calib/<pid>.json`); needed for `live` | the fake glove's own volts |
 
 It prints every event (beats, state changes, decisions, hand commands), a summary
 per round, and writes `results/game_<date>.csv` (columns in

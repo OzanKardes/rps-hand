@@ -13,6 +13,9 @@ An abort - no SHOOT in time, a wrong 4th word, or the chant starting again - goe
 from ARMED or THROWING straight back to IDLE. Every transition and every
 fallback is logged.
 
+With a glove (main.py --glove), each poll fuses vision.latest() with
+glove.latest() (fusion.py) and the policy acts on the fused reading instead.
+
 Audio events are the tuples from audio/cadence.py, timed with time.monotonic():
     ("beat", t, n, predicted_shoot), ("shoot", t, detected_at), ("reject", t, reason)
 
@@ -27,15 +30,19 @@ from clock import Clock
 from config import CONFIG
 from control.decision import BEATS, problem_with
 from control.round_log import Round
+from fusion import fused_reading
 
 IDLE, LISTENING, ARMED, THROWING, RESULT = "IDLE", "LISTENING", "ARMED", "THROWING", "RESULT"
 
 
 class Game:
-    """Feed it audio events with handle() and call tick() at least every poll_ms."""
+    """Feed it audio events with handle() and call tick() at least every poll_ms.
+    glove: a glove.flex.Glove (anything with latest(), start() and stop()), or None."""
 
-    def __init__(self, hand, vision, policy, log, config=CONFIG, clock=None):
+    def __init__(self, hand, vision, policy, log, config=CONFIG, clock=None, glove=None):
         self.hand, self.vision, self.policy, self.log = hand, vision, policy, log
+        self.glove = glove
+        self.fusion = None         # the last poll's fusion.Fused (None without a glove)
         self.cfg = config
         self.clock = clock or Clock()
         self.state = IDLE
@@ -134,14 +141,18 @@ class Game:
             self._close_round(r.result or "unclear")
 
     def _poll_vision(self, now):
-        """Read the camera every poll_ms until the result is judged."""
+        """Read the camera (and the glove) every poll_ms until the result is judged."""
         r = self.round
         judge_at = self._judge_time()
         if judge_at is not None and now >= judge_at:
             if not r.human_throw:
                 self._judge(now)
             return
-        decision = self.policy.update(now, self.vision.latest())
+        reading = self.vision.latest()
+        if self.glove is not None:
+            self.fusion = fused_reading(reading, self.glove.latest(), now, self.cfg)
+            reading = self.fusion.reading
+        decision = self.policy.update(now, reading)
         if r.first_readable is None and self.policy.first_readable is not None:
             r.first_readable = self.policy.first_readable
             r.readable_label = self.policy.first_readable_label
@@ -166,15 +177,16 @@ class Game:
     def _commit(self, d):
         """The policy has chosen: throw now, or wait so the hand doesn't land early."""
         r = self.round
-        r.decision, r.vision_fps = d, self.policy.fps()
+        r.decision, r.vision_fps, r.fusion = d, self.policy.fps(), self.fusion
         move_s = self.hand.estimated_move_time_s(d.move)
         self.throw_at = max(d.t, r.pred + self.cfg.land_offset_ms / 1000 - move_s)
         seen = (f"{d.reading.label} {d.reading.confidence:.2f}, "
                 f"{(d.t - d.reading.t_capture) * 1000:.0f} ms old" if d.reading else "no reading")
+        fused = f"; {r.fusion.describe()}" if r.fusion else ""
         fallback = f", fallback because: {d.fallback}" if d.fallback else ""
         wait = (f"; waiting {(self.throw_at - d.t) * 1000:.0f} ms so the hand lands at SHOOT"
                 if self.throw_at > d.t else "")
-        self.log.say("DECIDE", f"{d.how} ({seen}) -> {d.move}{fallback}{wait}")
+        self.log.say("DECIDE", f"{d.how} ({seen}{fused}) -> {d.move}{fallback}{wait}")
         if self.throw_at <= d.t:
             self._throw()
 
@@ -263,6 +275,8 @@ def run(game, audio, hand, vision, log, after_round=None):
         hand.start()
         game.start()
         vision.start()
+        if game.glove is not None:
+            game.glove.start()
         audio.start()
         log.say("READY", "say 'rock, paper, scissors, shoot' (Ctrl+C to stop)")
         while not (audio_ended and game.round is None):
@@ -286,7 +300,7 @@ def run(game, audio, hand, vision, log, after_round=None):
         game.interrupt(f"error: {type(e).__name__}")
         raise
     finally:
-        stop_safely(hand, vision, audio, log)
+        stop_safely(hand, vision, audio, log, game.glove)
 
 
 def drop_old_audio(audio):
@@ -300,14 +314,17 @@ def drop_old_audio(audio):
             return True
 
 
-def stop_safely(hand, vision, audio, log):
+def stop_safely(hand, vision, audio, log, glove=None):
     """hand.safe_stop() first - a second Ctrl+C can't interrupt it - then the rest.
     A failing step is logged and the next one still runs."""
     in_main_thread = threading.current_thread() is threading.main_thread()
     old_handler = signal.signal(signal.SIGINT, signal.SIG_IGN) if in_main_thread else None
+    steps = [("hand.safe_stop", hand.safe_stop), ("vision.stop", vision.stop),
+             ("audio.stop", audio.stop)]
+    if glove is not None:
+        steps.append(("glove.stop", glove.stop))
     try:
-        for name, step in (("hand.safe_stop", hand.safe_stop), ("vision.stop", vision.stop),
-                           ("audio.stop", audio.stop)):
+        for name, step in steps:
             try:
                 step()
             except Exception as e:

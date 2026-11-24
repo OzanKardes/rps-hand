@@ -18,7 +18,7 @@ from unittest import mock
 
 import main
 from control.decision import Decision
-from control.play_test import PlayTest, hand_result
+from control.play_test import FUSION_FIELDS, PlayTest, hand_result
 from control.round_log import Round
 from control.state_machine import run
 from tests.helpers import chant, hand_commands, make_game
@@ -88,10 +88,13 @@ class ARoundInTheGame(unittest.TestCase):
         t = play_with_test(self, self.script, self.items, "p")
         d = t.g.log.rounds[0].decision
         decided_ms = round((d.t - self.pred) * 1000)
+        no_glove = {k: "" for k in FUSION_FIELDS if not k.startswith("cam_")}
         self.assertEqual(t.rows, [{
             "person": "p01", "round": "1", "vision_guess": "paper", "confidence": "0.90",
             "decided_vs_shoot_ms": str(decided_ms), "hand_move": "scissors",
-            "real_throw": "paper", "correct": "yes", "result": "win", "note": ""}])
+            "real_throw": "paper", "correct": "yes", "result": "win", "note": "",
+            "cam_p_rock": "0.033", "cam_p_paper": "0.900", "cam_p_scissors": "0.033",
+            "cam_p_none": "0.033", **no_glove}])
         self.assertIn(f"ROUND 1  camera: PAPER (0.90)  ->  hand: SCISSORS  |  "
                       f"decided {decided_ms:+d} ms vs SHOOT", t.out)
         self.assertEqual(len(t.ask.questions), 1)
