@@ -5,9 +5,9 @@ at beat 3: the start of the vowel of "shoot" (its "sh" starts ~150 ms earlier).
 
 Not here, because they calibrate those parts rather than the game: the audio
 thresholds (top of audio/cadence.py), the servo pulse widths
-(control/calibration.json, tuned with tools/servo_jog.py), the finger positions
-of each pose (POSES, top of control/servo_hand.py), the elbow, wrist,
-timings and measured move times of the real hand (top of control/real_hand.py),
+(control/calibration.json, tuned with tools/servo_jog.py), the finger and wrist
+positions of each pose (POSES and WRIST_POSES, top of control/servo_hand.py), the
+elbow, timings and measured move times of the real hand (top of control/real_hand.py),
 the glove's ADC settings (top of glove/ads1115.py) and each person's glove
 calibration (data/glove_calib/<pid>.json, made with tools/glove_live.py).
 

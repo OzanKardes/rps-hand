@@ -13,9 +13,10 @@ Files:
 - `hand.py` – the `Hand` interface (abstract base class)
 - `fake_hand.py` – `FakeHand`: prints each command with its time, pretends to move
 - `real_hand.py` – `RealHand`: the servo hand; each game command becomes one
-  `ServoHand` command. Elbow/wrist positions, timings and move times at the top
+  `ServoHand` command. Elbow positions, timings and move times at the top
 - `servo_hand.py` – `ServoHand`: the servos by name: `set_finger()`, `pose()`
-  (`POSES` at the top), `relax()`; "the last command wins"; optional stagger
+  (`POSES` and `WRIST_POSES` at the top), `relax()`; "the last command wins";
+  optional stagger
 - `pca9685.py` – the register-level PCA9685 driver (smbus2 only), with a dry run
 - `calibration.json` – per servo: channel, `open_us`, `closed_us`
   (tune with `tools/servo_jog.py`)
@@ -190,15 +191,19 @@ The game drives the hand through seven methods. `RealHand` in
 `pi/control/hand.py`) on top of `ServoHand`; `python pi/main.py --hand real`
 uses it. `RealHand()` is created with no arguments, so its settings are at the
 top of `real_hand.py`, the pulse widths in `calibration.json` and the finger
-positions in `POSES` in `servo_hand.py`.
+and wrist positions in `POSES` and `WRIST_POSES` in `servo_hand.py`.
 
 ### Poses
 
 | Pose | Fingers | Wrist | Elbow |
 |---|---|---|---|
-| READY | fist | neutral | up |
-| REST | open, relaxed | neutral | down |
-| rock / paper / scissors | your choice of angles | your choice | down |
+| READY | fist | closed | up |
+| REST | open, relaxed | closed | down |
+| rock / scissors | your choice of angles | closed | down |
+| paper | your choice of angles | open | down |
+
+The wrist moves in the same command as the fingers (`WRIST_POSES` in
+`servo_hand.py`; open/closed are its `open_us`/`closed_us`).
 
 ### Methods
 
@@ -272,9 +277,10 @@ is not wired to the Pi yet; it could be, with gpiozero, to cut every servo at on
 **Calibration.** `python tools/servo_jog.py` (from the repo root): pick a servo,
 nudge it ±10/±50 µs, set the current pulse as its `open_us` or `closed_us`, try
 a pose, and save to `calibration.json`. Every position is a fraction of that
-range: 0 = open, 1 = closed. For the elbow, open = up and closed = down; the
-wrist's neutral is halfway (`ELBOW_UP`, `ELBOW_DOWN`, `WRIST_NEUTRAL` in
-`real_hand.py`). Every pulse is clamped to 500–2500 µs.
+range: 0 = open, 1 = closed. For the elbow, open = up and closed = down
+(`ELBOW_UP`, `ELBOW_DOWN` in `real_hand.py`); the wrist goes to its open end
+for paper and its closed end for every other pose (`WRIST_POSES` in
+`servo_hand.py`). Every pulse is clamped to 500–2500 µs.
 
 **The last command wins.** Each `ServoHand` command takes a new number from a
 counter; a write still waiting from an older command (a staggered finger, the

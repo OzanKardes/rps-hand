@@ -11,8 +11,9 @@ control/README.md. In brief:
 
 What to tune, and where:
   - pulse widths: control/calibration.json, with tools/servo_jog.py
-  - finger positions of each pose: POSES at the top of servo_hand.py
-  - the elbow, wrist, timings and measured move times: below
+  - finger and wrist positions of each pose: POSES and WRIST_POSES at the top
+    of servo_hand.py
+  - the elbow, timings and measured move times: below
 
 Check it, from pi/ (the hand WILL move; without smbus2 or /dev/i2c-1, e.g. on a
 laptop, it runs as a dry run that prints the pulses):
@@ -23,12 +24,11 @@ then play with:  python pi/main.py --hand real
 import time
 
 from control.hand import GESTURES, Hand
-from control.servo_hand import POSES, ServoHand
+from control.servo_hand import ServoHand, pose_targets
 
-# Elbow and wrist, as fractions of their calibrated travel (0 = open_us, 1 = closed_us).
+# The elbow, as a fraction of its calibrated travel (0 = open_us, 1 = closed_us).
 ELBOW_UP = 0.0
 ELBOW_DOWN = 1.0
-WRIST_NEUTRAL = 0.5
 PUMP_DOWN_S = 0.15   # pump(): elbow down, then back up this long after (a beat is 0.3-0.6 s)
 SETTLE_S = 0.5       # start() / safe_stop(): no position feedback, so wait this long to be still
 STAGGER_MS = 0       # space out the servos of each command (spreads current spikes); 0 = off
@@ -37,13 +37,13 @@ STAGGER_MS = 0       # space out the servos of each command (spreads current spi
 MOVE_TIME_S = {"rock": 0.20, "paper": 0.25, "scissors": 0.25}
 
 
-def _targets(fingers, elbow):
+def _targets(pose, elbow):
     """A whole-hand target, in the order it is sent: elbow, wrist, then the fingers."""
-    return {"elbow": elbow, "wrist": WRIST_NEUTRAL, **fingers}
+    return {"elbow": elbow, **pose_targets(pose)}
 
 
-READY = _targets(POSES["rock"], ELBOW_UP)     # fist, wrist neutral, elbow up
-REST = _targets(POSES["relax"], ELBOW_DOWN)   # relaxed, wrist neutral, elbow down
+READY = _targets("rock", ELBOW_UP)     # fist, wrist closed, elbow up
+REST = _targets("relax", ELBOW_DOWN)   # relaxed, wrist closed, elbow down
 
 
 class RealHand(Hand):
@@ -67,7 +67,7 @@ class RealHand(Hand):
         self._move(READY, "ready_pose")
 
     def pump(self):
-        self._move(_targets(POSES["rock"], ELBOW_DOWN), "pump down")
+        self._move(_targets("rock", ELBOW_DOWN), "pump down")
         # The up-stroke is the second half of this command: a newer command before
         # then (a throw, safe_stop) cancels it, so the elbow can't jump back up.
         self.servos.after(PUMP_DOWN_S, {"elbow": ELBOW_UP}, "pump up")
@@ -75,7 +75,7 @@ class RealHand(Hand):
     def throw(self, gesture):
         if gesture not in GESTURES:
             raise ValueError(f"not a gesture: {gesture!r} (expected one of {GESTURES})")
-        self._move(_targets(POSES[gesture], ELBOW_DOWN), f"throw {gesture}")
+        self._move(_targets(gesture, ELBOW_DOWN), f"throw {gesture}")
 
     def reset(self):
         self._move(REST, "reset")

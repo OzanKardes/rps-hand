@@ -9,7 +9,9 @@ fully closed and type c. s saves to pi/control/calibration.json. The first
 time, start with the tendon slack (or the horn off), so a wrong guess can't
 strain anything. open may be above or below closed (a servo mounted the other
 way round). For the elbow, open = up and closed = down (see real_hand.py); for
-the wrist, the two ends of its travel (neutral is halfway).
+the wrist, the two ends of its travel: p paper turns it to open, every other
+pose to closed (WRIST_POSES in servo_hand.py), with the open/closed you have
+set, saved or not.
 """
 
 import argparse
@@ -26,7 +28,7 @@ HELP = f"""Commands:
   + / -      nudge 10 us          ++ / --    nudge 50 us
   o / c      the pulse now is this servo's open / closed
   go / gc    jump to its open / closed
-  p <pose>   try a pose: {', '.join(POSES)}
+  p <pose>   try a pose (fingers + wrist): {', '.join(POSES)}
   r          relax: cut the PWM to every servo
   s          save to calibration.json
   h          this help            q          quit"""

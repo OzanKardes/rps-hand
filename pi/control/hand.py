@@ -6,8 +6,8 @@ FakeHand and RealHand both implement Hand, and tests/test_hand_contract.py
 checks that they follow the same rules.
 
 Poses:
-    READY   fist, wrist neutral, elbow up: ready to pump
-    REST    relaxed: hand open, wrist neutral, elbow down
+    READY   fist, wrist closed, elbow up: ready to pump
+    REST    relaxed: hand open, wrist closed, elbow down
     rock / paper / scissors: the throws (finger and wrist angles are yours to choose)
 
 Rules:

@@ -2,9 +2,10 @@
 
 Positions are fractions: 0 = open, 1 = closed. calibration.json turns them into
 pulse widths, per servo (tune it with tools/servo_jog.py). For the wrist and the
-elbow, open and closed are just the two ends of their travel: real_hand.py says
-which end is "up". The game doesn't use this class directly; RealHand
-(real_hand.py) turns each game command into one ServoHand command.
+elbow, open and closed are just the two ends of their travel: WRIST_POSES below
+says where the wrist goes in each pose, real_hand.py which end of the elbow is
+"up". The game doesn't use this class directly; RealHand (real_hand.py) turns
+each game command into one ServoHand command.
 
 The last command wins. Each command takes a new number from a counter, and a
 write still waiting from an older command (a staggered finger, the pump's
@@ -38,6 +39,23 @@ POSES = {
     # it cuts the PWM.)
     "relax":    {"thumb": 0.2, "index": 0.2, "middle": 0.2, "ring": 0.2, "pinky": 0.2},
 }
+
+# Where the wrist goes in each pose, sent in the same command as the fingers.
+WRIST_OPEN, WRIST_CLOSED = 0.0, 1.0  # = the wrist's open_us / closed_us in calibration.json
+WRIST_POSES = {
+    "open":     WRIST_CLOSED,
+    "rock":     WRIST_CLOSED,
+    "paper":    WRIST_OPEN,
+    "scissors": WRIST_CLOSED,
+    "relax":    WRIST_CLOSED,
+}
+
+
+def pose_targets(name):
+    """Everything a pose moves, in the order it is sent: the wrist, then the fingers."""
+    if name not in POSES:
+        raise ValueError(f"not a pose: {name!r} (expected one of {tuple(POSES)})")
+    return {"wrist": WRIST_POSES[name], **POSES[name]}
 
 
 def load_calibration(path=CALIBRATION):
@@ -95,11 +113,9 @@ class ServoHand:
             return self._send(name, us)
 
     def pose(self, name):
-        """rock, paper, scissors, open or relax (the fingers only), and log how long
-        it took."""
-        if name not in POSES:
-            raise ValueError(f"not a pose: {name!r} (expected one of {tuple(POSES)})")
-        self.move(POSES[name], label=f"pose {name}")
+        """rock, paper, scissors, open or relax: the fingers and the wrist, in one
+        command (not the elbow), and log how long it took."""
+        self.move(pose_targets(name), label=f"pose {name}")
 
     def move(self, targets, label=None):
         """One command: {servo: fraction}, sent in that order. With a label, log how

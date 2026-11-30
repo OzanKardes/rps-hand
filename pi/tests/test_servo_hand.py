@@ -10,13 +10,20 @@ import types
 import unittest
 from unittest import mock
 
+from control.hand import GESTURES
 from control.pca9685 import ALL_LED_OFF_H, FULL_OFF, LED0_ON_L, PRE_SCALE, PCA9685
 from control.real_hand import ELBOW_DOWN, ELBOW_UP, PUMP_DOWN_S, RealHand
-from control.servo_hand import FINGERS, SERVOS, ServoHand
+from control.servo_hand import FINGERS, POSES, SERVOS, ServoHand
 from tests.test_hand_contract import HandContract
 
 CAL = {name: {"channel": ch, "open_us": 1000, "closed_us": 2000} for ch, name in enumerate(SERVOS)}
 ELBOW = CAL["elbow"]["channel"]
+WRIST = CAL["wrist"]["channel"]
+
+# Where the wrist goes in each pose, written out here rather than read from
+# servo_hand.py: paper turns it to its open_us, every other pose to its closed_us.
+EXPECTED_WRIST = {"open": "closed_us", "rock": "closed_us", "paper": "open_us",
+                  "scissors": "closed_us", "relax": "closed_us"}
 
 
 def quiet(message):
@@ -134,11 +141,27 @@ class TestServoHand(unittest.TestCase):
         hand.set_finger("ring", 0.25)
         self.assertEqual(self.rec.last(3), 1750)
 
-    def test_poses_move_only_the_fingers(self):
+    def test_a_pose_in_pulses(self):
         hand = self.make()
         hand.pose("scissors")
         sent = {ch: us for _, ch, us in self.rec.writes}
-        self.assertEqual(sent, {0: 2000, 1: 1000, 2: 1000, 3: 2000, 4: 2000})
+        self.assertEqual(sent, {0: 2000, 1: 1000, 2: 1000, 3: 2000, 4: 2000, WRIST: 2000})
+
+    def test_each_pose_moves_the_wrist_with_the_fingers(self):
+        self.assertEqual(set(EXPECTED_WRIST), set(POSES))  # a new pose needs its wrist above
+        # The wrist's own calibration, different from the fingers', must be the one used.
+        cal = {**CAL, "wrist": {"channel": WRIST, "open_us": 1200, "closed_us": 1800}}
+        for name in POSES:
+            with self.subTest(pose=name):
+                hand = self.make(cal=cal)
+                with mock.patch.object(hand, "move", wraps=hand.move) as move:
+                    hand.pose(name)
+                move.assert_called_once()  # one command: the wrist and the fingers together
+                self.assertEqual(set(move.call_args.args[0]), {"wrist", *FINGERS})
+                sent = {ch: us for _, ch, us in self.rec.writes}
+                expected = {CAL[f]["channel"]: pulse(POSES[name][f]) for f in FINGERS}
+                expected[WRIST] = cal["wrist"][EXPECTED_WRIST[name]]
+                self.assertEqual(sent, expected)  # and nothing else (not the elbow)
 
     def test_bad_names_move_nothing(self):
         hand = self.make()
@@ -163,7 +186,7 @@ class TestServoHand(unittest.TestCase):
         self.assertLess(time.perf_counter() - start, 0.005)
         time.sleep(0.2)
         times = [t for t, _, _ in self.rec.writes]
-        self.assertEqual(len(times), len(FINGERS))
+        self.assertEqual(len(times), len(FINGERS) + 1)  # and the wrist
         for a, b in zip(times, times[1:]):
             self.assertGreater(b - a, 0.015)
 
@@ -175,7 +198,7 @@ class TestServoHand(unittest.TestCase):
         for ch in range(len(FINGERS)):
             self.assertEqual(self.rec.last(ch), 1000)  # every finger ends open
         rock = [us for _, _, us in self.rec.writes].count(2000)
-        self.assertLessEqual(rock, 1)  # at most the first finger of rock went out
+        self.assertLessEqual(rock, 1)  # at most the first servo of rock went out
 
     def test_after_is_dropped_by_a_newer_command(self):
         hand = self.make()
@@ -222,6 +245,39 @@ class TestRealHandPump(unittest.TestCase):
         time.sleep(PUMP_DOWN_S + 0.1)
         self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN)])
         self.assertEqual(self.rec.writes[-1][1:], (None, None))  # and the last write: PWM off
+
+
+class TestRealHandWrist(unittest.TestCase):
+    """The game's commands move the wrist with the fingers and the elbow, in one command."""
+
+    def setUp(self):
+        self.rec = Recorder()
+        self.servos = ServoHand(CAL, say=quiet, driver=self.rec)
+        self.hand = RealHand(self.servos, settle_s=0.01, say=quiet)
+        self.hand.start()
+
+    def tearDown(self):
+        self.hand.safe_stop()
+
+    def one_command(self, command, *args):
+        """The targets of the single ServoHand command that command(*args) sends."""
+        with mock.patch.object(self.servos, "move", wraps=self.servos.move) as move:
+            command(*args)
+        move.assert_called_once()
+        return move.call_args.args[0]
+
+    def test_each_throw_moves_the_wrist(self):
+        for gesture in GESTURES:
+            with self.subTest(gesture=gesture):
+                self.assertEqual(set(self.one_command(self.hand.throw, gesture)), set(SERVOS))
+                self.assertEqual(self.rec.last(WRIST), CAL["wrist"][EXPECTED_WRIST[gesture]])
+
+    def test_ready_and_reset_close_the_wrist(self):
+        for command in (self.hand.ready_pose, self.hand.reset):
+            with self.subTest(command=command.__name__):
+                self.hand.throw("paper")  # wrist open
+                self.assertEqual(set(self.one_command(command)), set(SERVOS))
+                self.assertEqual(self.rec.last(WRIST), CAL["wrist"]["closed_us"])
 
 
 class TestRealHandOnRecorder(HandContract, unittest.TestCase):
