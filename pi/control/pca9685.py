@@ -40,7 +40,7 @@ FULL_OFF = 0x10  # bit 4 of a channel's OFF_H register: output held low, no puls
 OSC_HZ = 25_000_000  # the internal oscillator. Real chips can be a few % off, so a
                      # commanded 1500 us may come out at ~1450-1550 us. Calibrating in
                      # commanded values absorbs this; recalibrate after swapping the board.
-MIN_US, MAX_US = 500, 2500  # every pulse is clamped to this range
+MIN_US, MAX_US = 400, 3500  # every pulse is clamped to this range
 
 
 class PCA9685:
