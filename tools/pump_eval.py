@@ -60,6 +60,8 @@ def replay(t, ay):
         lags.append(now - e.t)
         if e.index == 1:
             current = []  # a new list: the last round keeps its own
+        elif e.index == 2:
+            current = current[-1:]  # dip 1 is the dip before (a stray before it is dropped)
         current.append(e.t)
         if e.kind == "predict":
             rounds.append({"dips": current, "beat": e.beat_s, "shoot_t": e.shoot_t,

@@ -68,6 +68,18 @@ class TestPumpCounter(unittest.TestCase):
         second = [e for e in found if e.t > 5.0]
         self.assertEqual([e.index for e in second], [1, 2, 3, 4])  # the stray didn't join it
 
+    def test_stray_dip_just_before_a_round(self):
+        # The arm resets 0.82 s before dip 1: 0.00 -> 0.82 is a beat, but 0.82 -> 1.30 is
+        # not within 35% of it. 0.82 and 1.30 become dips 1 and 2, so SHOOT is predicted
+        # on the 1.73 dip, not on the real SHOOT at 2.22.
+        found = events(accel_y([0.00, 0.82, 1.30, 1.73, 2.22], 3.0))
+        self.assertEqual([(e.kind, e.index) for e in found],
+                         [("dip", 1), ("dip", 2), ("dip", 2), ("predict", 3), ("dip", 4)])
+        predict = found[3]
+        self.assertAlmostEqual(predict.t, 1.73, delta=0.006)
+        self.assertAlmostEqual(predict.shoot_t, 2.185, delta=0.01)
+        self.assertAlmostEqual(found[4].t, 2.22, delta=0.006)
+
     def test_fast_and_slow_beats(self):
         for beat in (0.35, 0.55):
             with self.subTest(beat=beat):

@@ -248,10 +248,12 @@ delay it by a further 5.9 ms for the gyro and 4.88 ms for the accel), `ax_g`,
 accel y: s = −ay rises above 1.5 g and falls back below 0.9 g, and the dip's
 time is its deepest point, so it is reported when it ends. A dip more than 1 s
 after the last one starts a round. Dip 2 must come 0.25–0.9 s after dip 1, and
-dip 3 within ±35% of that gap, otherwise the round restarts at the newest
-dip. Dip 3 predicts SHOOT at t3 + (t3 − t1) / 2. Nothing waits for a 4th dip,
-because many people twist the wrist on SHOOT instead. All thresholds are named
-at the top of the file.
+dip 3 within ±35% of that gap. If dip 3 misses but is still 0.25–0.9 s after
+dip 2, dip 1 was a stray (the arm resetting before a round), so dips 2 and 3
+become dips 1 and 2. Otherwise the round restarts at the newest dip. Dip 3
+predicts SHOOT at t3 + (t3 − t1) / 2. Nothing waits for a 4th dip, because
+many people twist the wrist on SHOOT instead. All thresholds are named at the
+top of the file.
 
     python tools/pump_eval.py data/imu/imu_pump_normal.csv data/imu/imu_pump_fast.csv \
         data/imu/imu_pump_slow.csv data/imu/imu_pump_p02.csv [--plot]

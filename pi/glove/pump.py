@@ -10,11 +10,13 @@ its deepest point).
 Rounds: the human pumps three times and throws on the fourth beat. A dip more
 than ROUND_GAP_S after the one before starts a new round. Dip 2 must come
 BEAT_MIN_S to BEAT_MAX_S after dip 1, and the gap from dip 2 to dip 3 must be
-within BEAT_TOLERANCE of the gap from dip 1 to dip 2. Otherwise the newest dip
-starts the round again. The 3rd dip predicts SHOOT one beat later:
-shoot_t = t3 + (t3 - t1) / 2. Many people twist the wrist on SHOOT rather than
-pumping a fourth time, so the prediction never waits for a 4th dip. If one
-comes, it is reported as dip 4.
+within BEAT_TOLERANCE of the gap from dip 1 to dip 2. If dip 3 misses that but
+is still BEAT_MIN_S to BEAT_MAX_S after dip 2, dip 1 was a stray (such as the
+arm resetting before a round): dips 2 and 3 become the round's dips 1 and 2.
+Otherwise the newest dip starts the round again. The 3rd dip predicts SHOOT
+one beat later: shoot_t = t3 + (t3 - t1) / 2. Many people twist the wrist on
+SHOOT rather than pumping a fourth time, so the prediction never waits for a
+4th dip. If one comes, it is reported as dip 4.
 
 Standard library only. Try it: python tools/pump_eval.py data/imu/imu_pump_normal.csv
 """
@@ -72,6 +74,9 @@ class PumpCounter:
         elif len(r) == 2:
             beat = r[1] - r[0]
             fits = abs((t - r[1]) - beat) <= BEAT_TOLERANCE * beat
+            if not fits and BEAT_MIN_S <= t - r[1] <= BEAT_MAX_S:
+                del r[0]                              # dip 1 was a stray: dip 2 becomes dip 1
+                fits = True
         else:
             fits = True                               # dip 4: SHOOT, when it shows
         if fits:
