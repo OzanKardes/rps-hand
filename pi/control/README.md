@@ -23,6 +23,9 @@ Files:
 - `round_log.py` – console lines, and a CSV row + summary per round
 - `play_test.py` – `main.py --play-test`: after each round, ask what the player
   really threw and score the camera (below)
+- `metronome.py` – `main.py --beats metronome`: the hand counts the rounds
+  itself (beats 1–3 and SHOOT on a fixed tempo, then `--round-gap-s`), with
+  the same events as the audio
 - `../fusion.py` – camera + glove → the one reading the policy acts on (below)
 
 ## The game

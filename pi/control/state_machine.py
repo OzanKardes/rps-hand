@@ -19,7 +19,8 @@ glove.latest() (fusion.py) and the policy acts on the fused reading instead.
 Audio events are the tuples from audio/cadence.py, timed with time.monotonic():
     ("beat", t, n, predicted_shoot), ("shoot", t, detected_at), ("reject", t, reason)
 With main.py --beats imu, glove/imu_beats.py gives the same beat and shoot tuples
-from the arm pumps instead.
+from the arm pumps instead, and with --beats metronome, control/metronome.py
+gives them on a fixed tempo.
 
 run() at the bottom is the main loop, with the safety net: whatever happens, the
 hand ends with safe_stop().
@@ -40,7 +41,7 @@ IDLE, LISTENING, ARMED, THROWING, RESULT = "IDLE", "LISTENING", "ARMED", "THROWI
 class Game:
     """Feed it audio events with handle() and call tick() at least every poll_ms.
     glove: a glove.flex.Glove (anything with latest(), start() and stop()), or None.
-    beat_source: how beats and SHOOT are labelled in the log, "AUDIO" or "IMU"."""
+    beat_source: how beats and SHOOT are labelled in the log: "AUDIO", "IMU" or "METRO"."""
 
     def __init__(self, hand, vision, policy, log, config=CONFIG, clock=None, glove=None,
                  beat_source="AUDIO"):
@@ -105,7 +106,7 @@ class Game:
             self._to(LISTENING, f"beat {n}")
 
     def _on_shoot(self, t, detected_at):
-        cue = "its 'sh' started" if self.beat_source == "AUDIO" else "seen"
+        cue = {"AUDIO": "its 'sh' started", "IMU": "seen"}.get(self.beat_source, "at")
         self.log.say(self.beat_source, f"SHOOT confirmed ({cue} {self.log.rel(t)})")
         r = self.round
         if r is None:

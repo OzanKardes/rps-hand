@@ -86,13 +86,18 @@ venv active:
     python pi/main.py --beats imu-fake                 # laptop: a fake IMU pumping every 0.5 s
     python pi/main.py --vision real --beats imu        # on the Pi: the MPU-6500
 
+    # the hand counts the rounds itself, on a fixed tempo
+    python pi/main.py --beats metronome --bpm 100 --round-gap-s 4
+
 | Flag | Choices | Default |
 |---|---|---|
 | `--vision` | `fake`, `real` | `fake` |
 | `--vision-mode` | `random`, `keyboard`, `scripted` (FakeVision) | `random` |
 | `--vision-script` | CSV for scripted mode | the demo script for the clip above |
 | `--hand` | `fake`, `real` | `fake` |
-| `--beats` | where beats and SHOOT come from: `audio` (the chant), `imu` (arm pumps on the MPU-6500, `pi/glove/imu_beats.py`), `imu-fake` (a fake IMU pumping every 0.5 s). With `imu` or `imu-fake` the mic isn't opened | `audio` |
+| `--beats` | where beats and SHOOT come from: `audio` (the chant), `imu` (arm pumps on the MPU-6500, `pi/glove/imu_beats.py`), `imu-fake` (a fake IMU pumping every 0.5 s), `metronome` (the hand counts the rounds, `pi/control/metronome.py`). Only `audio` opens the mic | `audio` |
+| `--bpm` | `--beats metronome` only: beats per minute | `120` |
+| `--round-gap-s` | `--beats metronome` only: seconds from SHOOT to the next beat 1. Must be longer than RESULT can last (`result_hold_ms` + `deadline_ms` + the slowest throw: 1.5 s with the fake hand) | `3.0` |
 | `--audio` | `--beats audio` only: `live` (PS3 Eye mic, else the default mic), or `file PATH` | `live` |
 | `--policy` | `hold` (read the throw as it forms), `fixed` | `hold` |
 | `--play-test` | ask what you threw after each round and score the camera (`pi/control/README.md`, "Play test") | off |

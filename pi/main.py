@@ -10,6 +10,7 @@ Run from the repo root with the venv active:
     python pi/main.py --vision real --glove live --glove-pid p01
         # decide from the camera and p01's sensor glove together (fusion.py)
     python pi/main.py --beats imu-fake                 # beats from (fake) arm pumps, no mic
+    python pi/main.py --beats metronome --bpm 100      # the hand counts the rounds itself
 
 Each part is chosen with a flag. The real ones are only imported when their flag
 asks for them, so swapping a real part in means writing its file and passing the
@@ -49,10 +50,16 @@ def parse_args():
                          "voice_20261111-190512.wav)")
     ap.add_argument("--hand", choices=["fake", "real"], default="fake",
                     help="robotic hand (default: fake)")
-    ap.add_argument("--beats", choices=["audio", "imu", "imu-fake"], default="audio",
+    ap.add_argument("--beats", choices=["audio", "imu", "imu-fake", "metronome"],
+                    default="audio",
                     help="where the beats and SHOOT come from: 'audio' (the chant, see "
-                         "--audio), 'imu' (arm pumps on the MPU-6500, glove/imu_beats.py) "
-                         "or 'imu-fake' (a fake IMU pumping on y every 0.5 s). Default: audio")
+                         "--audio), 'imu' (arm pumps on the MPU-6500, glove/imu_beats.py), "
+                         "'imu-fake' (a fake IMU pumping on y every 0.5 s) or 'metronome' "
+                         "(the hand counts the rounds, control/metronome.py). Default: audio")
+    ap.add_argument("--bpm", type=float,
+                    help="--beats metronome: beats per minute (default 120)")
+    ap.add_argument("--round-gap-s", type=float,
+                    help="--beats metronome: seconds from SHOOT to the next beat 1 (default 3.0)")
     ap.add_argument("--audio", nargs="+", metavar="SOURCE",
                     help="--beats audio: 'live' (PS3 Eye mic, or the default mic) or "
                          "'file PATH' (replay a 16-bit WAV in real time). Default: live")
@@ -74,6 +81,16 @@ def parse_args():
     if args.audio is not None and args.beats != "audio":
         ap.error("--audio is only used with --beats audio")
     args.audio = args.audio or ["live"]
+    if (args.bpm is not None or args.round_gap_s is not None) and args.beats != "metronome":
+        ap.error("--bpm and --round-gap-s are only used with --beats metronome")
+    args.bpm = 120.0 if args.bpm is None else args.bpm
+    args.round_gap_s = 3.0 if args.round_gap_s is None else args.round_gap_s
+    if args.bpm <= 0:
+        ap.error("--bpm must be more than 0")
+    if args.beats == "metronome" and args.round_gap_s <= min_round_gap_s(args.hand):
+        ap.error(f"--round-gap-s {args.round_gap_s:g} is too short: the next beat 1 would "
+                 f"come while the last result is still showing. Use more than "
+                 f"{min_round_gap_s(args.hand):g} s")
     if args.audio != ["live"] and not (len(args.audio) == 2 and args.audio[0] == "file"):
         ap.error("--audio must be 'live' or 'file PATH'")
     if args.play_test and not args.person:
@@ -89,6 +106,16 @@ def parse_args():
     if args.glove_pid and args.glove == "off":
         ap.error("--glove-pid is only used with --glove fake or --glove live")
     return args
+
+
+def min_round_gap_s(hand):
+    """How long RESULT can last after SHOOT: a throw finishes at most deadline_ms + the
+    slowest move after SHOOT, and the result is held result_hold_ms after that."""
+    if hand == "real":
+        from control.real_hand import MOVE_TIME_S as move_s
+    else:
+        move_s = CONFIG.fake_move_s
+    return (CONFIG.deadline_ms + CONFIG.result_hold_ms) / 1000 + max(move_s.values())
 
 
 def make_hand(args, config, clock, say):
@@ -135,9 +162,9 @@ def make_glove(args, config):
 
 
 def make_imu(args):
-    """The IMU for --beats imu or imu-fake (None for --beats audio).
+    """The IMU for --beats imu or imu-fake (None for the other beat sources).
     Stops with a hint if --beats imu finds no MPU-6500."""
-    if args.beats == "audio":
+    if args.beats not in ("imu", "imu-fake"):
         return None
     from glove.mpu6500 import MPU6500, FakeMPU6500
     if args.beats == "imu-fake":
@@ -150,7 +177,10 @@ def make_imu(args):
 
 
 def make_beats(args, imu, clock, say):
-    """The beat source: the IMU's arm pumps, or the audio chant."""
+    """The beat source: the metronome, the IMU's arm pumps, or the audio chant."""
+    if args.beats == "metronome":
+        from control.metronome import Metronome
+        return Metronome(args.bpm, args.round_gap_s, clock)
     if imu is not None:
         from glove.imu_beats import ImuBeats
         return ImuBeats(imu, say)
@@ -173,7 +203,7 @@ def main():
 
     hand = make_hand(args, config, clock, lambda message: log.say("HAND", message))
     vision = make_vision(args, config, clock, lambda message: log.say("VISION", message))
-    beat_source = "AUDIO" if imu is None else "IMU"
+    beat_source = {"audio": "AUDIO", "metronome": "METRO"}.get(args.beats, "IMU")
     beats = make_beats(args, imu, clock, lambda message: log.say(beat_source, message))
     policy = make_policy(config, random.Random(config.seed))
     game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source)
@@ -183,7 +213,9 @@ def main():
     log.t0 = clock.now()
     vision_name = args.vision + (f" ({args.vision_mode})" if args.vision == "fake" else "")
     glove_name = args.glove + (f" ({glove.cal.pid})" if glove else "")
-    beats_name = args.beats + (f" ({' '.join(args.audio)})" if imu is None else "")
+    beats_name = args.beats + {"audio": f" ({' '.join(args.audio)})",
+                               "metronome": f" ({args.bpm:g} bpm, {args.round_gap_s:g} s gap)",
+                               }.get(args.beats, "")
     log.say("START", f"vision {vision_name}, hand {args.hand}, beats {beats_name}, "
                      f"glove {glove_name}, policy {config.policy}")
     log.say("START", f"timing log: {csv_path}")
