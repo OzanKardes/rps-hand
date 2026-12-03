@@ -48,7 +48,7 @@ proves messy.
 | `pi/control/`| State machine, decision policies, hand interface     |
 | `pi/tests/`  | Unit and contract tests                              |
 | `training/`  | Dataset loader, model, train/eval, export            |
-| `tools/`     | Data logger, labelling, latency measurement          |
+| `tools/`     | Data logger, labelling, latency measurement; `mirror_hand.py`: the real hand copies (or with `--counter` beats) the glove live, `python3 tools/mirror_hand.py --pid p01 [--counter] [--dry-run]` |
 | `data/`      | Raw data (gitignored except `data/sample/`)          |
 | `results/`   | Plots and measurement outputs                        |
 | `AI_USE.md`  | Log of AI tool use                                   |
