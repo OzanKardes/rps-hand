@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from control.hand import GESTURES
-from control.pca9685 import ALL_LED_OFF_H, FULL_OFF, LED0_ON_L, PRE_SCALE, PCA9685
+from control.pca9685 import ALL_LED_OFF_H, FULL_OFF, LED0_ON_L, MAX_US, MIN_US, PRE_SCALE, PCA9685
 from control.real_hand import ELBOW_DOWN, ELBOW_UP, PUMP_DOWN_S, RealHand
 from control.servo_hand import FINGERS, POSES, SERVOS, ServoHand
 from tests.test_hand_contract import HandContract
@@ -42,7 +42,7 @@ class Recorder:
         self.writes = []
 
     def set_pulse_us(self, channel, us):
-        us = round(max(500, min(2500, us)))
+        us = round(max(MIN_US, min(MAX_US, us)))
         self.writes.append((time.monotonic(), channel, us))
         return us
 
@@ -91,8 +91,8 @@ class TestPCA9685(unittest.TestCase):
 
     def test_pulses_are_clamped(self):
         pca = self.dry()
-        self.assertEqual(pca.set_pulse_us(0, 3000), 2500)
-        self.assertEqual(pca.set_pulse_us(0, 100), 500)
+        self.assertEqual(pca.set_pulse_us(0, MAX_US + 500), MAX_US)
+        self.assertEqual(pca.set_pulse_us(0, MIN_US - 100), MIN_US)
         self.assertEqual(pca.set_pulse_us(0, 1234.4), 1234)
         with self.assertRaises(ValueError):
             pca.set_pulse_us(16, 1500)
