@@ -129,12 +129,13 @@ def chant(start=1.0, gap=0.5, fourth="shoot"):
     return items, pred, confirmed
 
 
-def make_game(script, audio_items, vision=None, glove_rows=None, **config_changes):
+def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AUDIO",
+              **config_changes):
     """A Game with FakeHand, scripted FakeVision and ScriptedAudio on one SimClock.
 
     script: FakeVision rows (time_s, label, confidence); glove_rows: ScriptedGlove
     rows (time_s, shape, score, confidence), or None for no glove (--glove off);
-    config_changes: Config fields.
+    beat_source: the beats' log label ("IMU" for --beats imu); config_changes: Config fields.
     """
     config = Config(**{"seed": 1, **config_changes})
     clock = SimClock()
@@ -146,7 +147,7 @@ def make_game(script, audio_items, vision=None, glove_rows=None, **config_change
                             say=lambda message: log.say("VISION", message))
     glove = None if glove_rows is None else ScriptedGlove(clock, glove_rows)
     game = Game(hand, vision, make_policy(config, random.Random(config.seed)), log, config, clock,
-                glove=glove)
+                glove=glove, beat_source=beat_source)
     audio = ScriptedAudio(clock, audio_items)
     return SimpleNamespace(game=game, hand=hand, vision=vision, glove=glove, log=log, clock=clock,
                            audio=audio, lines=lines, config=config)

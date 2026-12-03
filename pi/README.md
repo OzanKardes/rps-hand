@@ -13,8 +13,9 @@ Subfolders:
 - `tests/` – unit and contract tests (no mic, camera or hand needed)
 
 Files:
-- `main.py` – starts vision, audio and the hand and runs the game. Each part is
-  picked with a flag (`--vision`, `--hand`, `--audio`); see the root README
+- `main.py` – starts vision, the beats (audio or IMU) and the hand and runs the
+  game. Each part is picked with a flag (`--vision`, `--hand`, `--beats`,
+  `--audio`); see the root README
 - `config.py` – every game setting in one place
 - `fusion.py` – combines the camera's probabilities with the glove's scores into
   the one reading the decision policy acts on (`--glove`)

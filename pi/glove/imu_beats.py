@@ -1,0 +1,118 @@
+"""The arm pumps as the game's beats: the IMU in place of the audio chant.
+
+ImuBeats has the same interface as audio/sources.LiveAudio (start(), stop(),
+get(timeout)) and gives the same event tuples, timed with the game's clock
+(time.monotonic, in seconds), so run() and Game use it unchanged:
+    ("beat", t, n, None)        dips 1 and 2 (pump.PumpCounter)
+    ("beat", t, 3, shoot_t)     dip 3, which predicts SHOOT at shoot_t
+    ("shoot", t, detected_at)   SHOOT, at most once per round: a 4th dip, or the
+                                wrist twisting (gyro magnitude above SHOOT_GYRO_DPS)
+                                0.25-0.9 s after dip 3, whichever comes first
+t is when the dip was deepest or the twist began. detected_at is never before
+shoot_t: HoldPolicy only counts a fist as rock on frames after detected_at, and
+the twist starts ~100 ms before SHOOT, while the fist is still the pump.
+
+Main: python pi/main.py --beats imu (the MPU-6500) or --beats imu-fake.
+"""
+
+import math
+import queue
+import threading
+import time
+from collections import deque
+
+from glove.pump import PumpCounter
+
+SHOOT_GYRO_DPS = 300            # the wrist twist that replaces a 4th pump: gyro above this
+TWIST_FROM_S = 0.25             # look for the twist from this long after dip 3...
+TWIST_TO_S = 0.9                # ...until this long after it
+PERIOD_NS = 5_000_000           # read every 5 ms: the IMU's 200 Hz
+RATE_WINDOW_NS = 1_000_000_000  # the sample rate counts the last second's samples
+I2C_ERROR_PAUSE_S = 0.01        # after an I2C error, wait this long before trying again
+
+
+class ImuBeats:
+    """source: anything with read() -> ImuSample and close(): an MPU6500 or a FakeMPU6500."""
+
+    def __init__(self, source, say=print):
+        self.source, self.say = source, say
+        self.counter = PumpCounter()
+        self.t3 = self.shoot_t = None  # dip 3 and the predicted SHOOT, until SHOOT is seen
+        self.events = queue.Queue()
+        self.errors = 0                # I2C errors so far
+        self.rate_hz = None            # samples per second, over the last second
+        self._times = deque()          # the t_ns of the last second's samples
+        self._stop = threading.Event()
+        self._thread = None
+
+    def step(self, sample):
+        """One ImuSample. Returns the events it causes (a list, usually empty)."""
+        now = sample.t_ns / 1e9
+        events = []
+        e = self.counter.update(now, sample.accel[1])
+        if e is not None and e.kind == "predict":
+            self.t3, self.shoot_t = e.t, e.shoot_t
+            events.append(("beat", e.t, 3, e.shoot_t))
+        elif e is not None and e.index < 3:
+            self.t3 = None  # a new round has begun: the last one's SHOOT is no longer awaited
+            events.append(("beat", e.t, e.index, None))
+        elif e is not None and self.t3 is not None:  # dip 4
+            events.append(self._shoot(e.t, now))
+        if (self.t3 is not None and TWIST_FROM_S <= now - self.t3 <= TWIST_TO_S
+                and math.hypot(*sample.gyro) > SHOOT_GYRO_DPS):
+            events.append(self._shoot(now, now))
+        return events
+
+    def _shoot(self, t, detected):
+        self.t3 = None  # once per round
+        return ("shoot", t, max(detected, self.shoot_t))
+
+    # --- The interface of audio/sources.py -------------------------------------------
+
+    def start(self):
+        """Read the IMU in a background thread until stop()."""
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="imu", daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=1.0)
+        self.source.close()
+        rate = f"{self.rate_hz:.0f} Hz" if self.rate_hz else "-- Hz"
+        self.say(f"read at {rate} over the last second, {self.errors} I2C errors")
+
+    def get(self, timeout):
+        try:
+            return self.events.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+    # --- The background thread ---------------------------------------------------------
+
+    def _run(self):
+        next_ns = time.monotonic_ns()
+        while not self._stop.is_set():
+            try:
+                sample = self.source.read()
+            except OSError:  # an I2C error: count it, keep going
+                self.errors += 1
+                time.sleep(I2C_ERROR_PAUSE_S)
+                continue
+            self._count(sample.t_ns)
+            for event in self.step(sample):
+                self.events.put(event)
+            next_ns += PERIOD_NS
+            wait_ns = next_ns - time.monotonic_ns()
+            if wait_ns > 0:
+                time.sleep(wait_ns / 1e9)
+            elif wait_ns < -PERIOD_NS:  # a whole tick late: carry on from now, don't rush
+                next_ns = time.monotonic_ns()
+
+    def _count(self, t_ns):
+        self._times.append(t_ns)
+        while t_ns - self._times[0] > RATE_WINDOW_NS:
+            self._times.popleft()
+        if t_ns > self._times[0]:
+            self.rate_hz = (len(self._times) - 1) * 1e9 / (t_ns - self._times[0])

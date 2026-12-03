@@ -82,13 +82,18 @@ venv active:
     python pi/main.py --vision real --glove live --glove-pid p01
     python pi/main.py --audio file data/laptop_audio/p00/voice_20261111-190512.wav --vision-mode scripted --glove fake
 
+    # beats and SHOOT from the arm pumps (the IMU on the hand) instead of the chant
+    python pi/main.py --beats imu-fake                 # laptop: a fake IMU pumping every 0.5 s
+    python pi/main.py --vision real --beats imu        # on the Pi: the MPU-6500
+
 | Flag | Choices | Default |
 |---|---|---|
 | `--vision` | `fake`, `real` | `fake` |
 | `--vision-mode` | `random`, `keyboard`, `scripted` (FakeVision) | `random` |
 | `--vision-script` | CSV for scripted mode | the demo script for the clip above |
 | `--hand` | `fake`, `real` | `fake` |
-| `--audio` | `live` (PS3 Eye mic, else the default mic), or `file PATH` | `live` |
+| `--beats` | where beats and SHOOT come from: `audio` (the chant), `imu` (arm pumps on the MPU-6500, `pi/glove/imu_beats.py`), `imu-fake` (a fake IMU pumping every 0.5 s). With `imu` or `imu-fake` the mic isn't opened | `audio` |
+| `--audio` | `--beats audio` only: `live` (PS3 Eye mic, else the default mic), or `file PATH` | `live` |
 | `--policy` | `hold` (read the throw as it forms), `fixed` | `hold` |
 | `--play-test` | ask what you threw after each round and score the camera (`pi/control/README.md`, "Play test") | off |
 | `--person` | participant ID for `--play-test`, e.g. `p01` | – |

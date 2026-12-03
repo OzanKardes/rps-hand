@@ -8,8 +8,9 @@ In the game it is off unless `main.py` is given `--glove fake` or `--glove live
 --glove-pid p01`; then `pi/fusion.py` combines it with the camera
 (`pi/control/README.md`, "Camera + glove"). An MPU-6500 IMU on the hand is
 read too (see [The IMU](#the-imu-mpu-6500)), and `pump.py` counts the arm pumps
-in it to predict SHOOT (see [Arm pumps](#arm-pumps-pumppy)); that isn't
-plugged into the game yet.
+in it to predict SHOOT (see [Arm pumps](#arm-pumps-pumppy)). With `main.py
+--beats imu` (or `imu-fake` for a dry run), `imu_beats.py` makes those pumps the
+game's beats and SHOOT, in place of the audio chant.
 
 Files:
 - `ads1115.py` – the register-level ADS1115 driver (smbus2 only), with a dry run
@@ -17,6 +18,11 @@ Files:
   dry run, and `FakeMPU6500`: lies still, optionally with an arm pump on one axis
 - `pump.py` – `PumpCounter`: counts arm pumps from accel y and predicts SHOOT
   after the third (standard library only)
+- `imu_beats.py` – `ImuBeats`: the game's beat source for `main.py --beats imu`.
+  It reads the IMU at 200 Hz in a thread named "imu" and gives the audio's
+  events: beats 1–3 from the pumps, then SHOOT from a 4th dip, or from a wrist
+  twist (gyro above 300 deg/s) 0.25–0.9 s after dip 3, never confirmed before
+  the predicted SHOOT
 - `fake_glove.py` – `FakeGlove`: plays paper → rock → scissors … with 100–200 ms
   ramps and a little noise, and can fake a fault; the same `read_volts()` as the driver
 - `flex.py` – the logic: calibration, bend, hysteresis, shape, confidence,
@@ -25,7 +31,8 @@ Files:
 - `tools/imu_live.py` – the IMU's live view and log
 - `tools/pump_eval.py` – replays IMU logs through `PumpCounter` and scores it
 - `tests/test_glove.py` – all of the above, on a pretend bus and a pretend clock
-  (`tests/test_mpu6500.py` and `tests/test_pump.py` for the IMU)
+  (`tests/test_mpu6500.py`, `tests/test_pump.py` and `tests/test_imu_beats.py`
+  for the IMU)
 
 ## Wiring
 
