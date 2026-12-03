@@ -5,20 +5,25 @@ read by an ADS1115 ADC over I2C, and turned into rock / paper / scissors with a
 confidence, a score per gesture and timestamps. Until the hardware arrives,
 everything runs and is tested on a laptop with a fake glove (the dry run).
 It is not plugged into the game yet: `main.py` doesn't use it. An MPU-6500 IMU
-on the hand is read too (see [The IMU](#the-imu-mpu-6500)), but nothing is
-detected from it yet.
+on the hand is read too (see [The IMU](#the-imu-mpu-6500)), and `pump.py` counts
+the arm pumps in it to predict SHOOT (see [Arm pumps](#arm-pumps-pumppy)); that
+isn't plugged into the game yet either.
 
 Files:
 - `ads1115.py` – the register-level ADS1115 driver (smbus2 only), with a dry run
 - `mpu6500.py` – the register-level MPU-6500 IMU driver (smbus2 only), with a
   dry run, and `FakeMPU6500`: lies still, optionally with an arm pump on one axis
+- `pump.py` – `PumpCounter`: counts arm pumps from accel y and predicts SHOOT
+  after the third (standard library only)
 - `fake_glove.py` – `FakeGlove`: plays paper → rock → scissors … with 100–200 ms
   ramps and a little noise, and can fake a fault; the same `read_volts()` as the driver
 - `flex.py` – the logic: calibration, bend, hysteresis, shape, confidence,
   scores, hold time, faults, and `Glove`, the background sampler with `latest()`
 - `tools/glove_live.py` – calibrate a person, and the live view
 - `tools/imu_live.py` – the IMU's live view and log
+- `tools/pump_eval.py` – replays IMU logs through `PumpCounter` and scores it
 - `tests/test_glove.py` – all of the above, on a pretend bus and a pretend clock
+  (`tests/test_mpu6500.py` and `tests/test_pump.py` for the IMU)
 
 ## Wiring
 
@@ -199,8 +204,12 @@ otherwise it stops with an error. Then:
 | CONFIG (0x1A) | 0x03 | gyro low-pass filter 41 Hz (5.9 ms delay), internal rate 1 kHz |
 | ACCEL_CONFIG2 (0x1D) | 0x03 | accel low-pass filter 44.8 Hz (4.88 ms delay). On this chip CONFIG doesn't filter the accel, and the reset value leaves it at 218 Hz |
 | SMPLRT_DIV (0x19) | 4 | 1 kHz / (1 + 4) = 200 Hz |
-| ACCEL_CONFIG (0x1C) | 0x08 | ±4 g: 8192 counts per g |
-| GYRO_CONFIG (0x1B) | 0x08 | ±500 deg/s: 65.5 counts per deg/s |
+| ACCEL_CONFIG (0x1C) | 0x10 | ±8 g: 4096 counts per g |
+| GYRO_CONFIG (0x1B) | 0x18 | ±2000 deg/s: 16.4 counts per deg/s |
+
+The ranges were ±4 g and ±500 deg/s at first, but arm pumps clipped at −4 g
+(accel y) and wrist twists at −500 deg/s, so both are now at their widest.
+Logs recorded before the change (`imu_pump_*.csv`) still clip there.
 
 The values were checked against the MPU-9250 Register Map (RM-MPU-9250A-00
 rev 1.6) and Product Specification (PS-MPU-9250A-01 rev 1.0), which describe
@@ -232,6 +241,44 @@ The log (`--log`) has one row per sample: `t_ns` (`time.monotonic_ns()` just
 after the read; the chip took the sample up to 5 ms earlier, and its filters
 delay it by a further 5.9 ms for the gyro and 4.88 ms for the accel), `ax_g`,
 `ay_g`, `az_g`, `gx_dps`, `gy_dps`, `gz_dps`, `temp_c`.
+
+## Arm pumps (pump.py)
+
+`PumpCounter.update(t_s, ay_g)` takes every IMU sample. Each pump is a dip in
+accel y: s = −ay rises above 1.5 g and falls back below 0.9 g, and the dip's
+time is its deepest point, so it is reported when it ends. A dip more than 1 s
+after the last one starts a round. Dip 2 must come 0.25–0.9 s after dip 1, and
+dip 3 within ±35% of that gap, otherwise the round restarts at the newest
+dip. Dip 3 predicts SHOOT at t3 + (t3 − t1) / 2. Nothing waits for a 4th dip,
+because many people twist the wrist on SHOOT instead. All thresholds are named
+at the top of the file.
+
+    python tools/pump_eval.py data/imu/imu_pump_normal.csv data/imu/imu_pump_fast.csv \
+        data/imu/imu_pump_slow.csv data/imu/imu_pump_p02.csv [--plot]
+
+To score the prediction, the real SHOOT is the 4th dip, or, if there is no 4th
+dip, the gyro magnitude's peak 0.25–0.9 s after dip 3. The error is reported
+for each reference apart. The error against the 4th dip is the main number.
+For rounds that have both, the eval also prints how far the gyro peak is from
+the 4th dip. `--plot` saves `results/pump_<log>.png`. On the first logs (p01
+normal / fast / slow, and p02):
+
+| Log | Rounds (4 dips + 3 dips) | Beat | Error vs 4th dip: mean, worst | Error vs gyro peak: mean, worst | Gyro peak − 4th dip: median (range) |
+|---|---|---|---|---|---|
+| normal | 13 (12 + 1) | 529 ± 24 ms | +21, +57 ms (12) | +115, +115 ms (1) | −88 ms (−140 to −50) |
+| fast | 13 (12 + 1) | 347 ± 30 ms | −2, −45 ms (12) | none | −30 ms (−50 to +500) |
+| slow | 12 (11 + 1) | 564 ± 70 ms | +25, −88 ms (11) | +85, +85 ms (1) | −60 ms (−90 to −35) |
+| p02 | 10 (5 + 5) | 535 ± 38 ms | +5, −47 ms (5) | +68, +105 ms (5) | −50 ms (−85 to −30) |
+
+Error = predicted − real (positive = predicted late); the number of rounds is in
+brackets. Against a 4th dip, the mean error is within ±25 ms in every log, and
+the worst is 88 ms, in the slow log, whose beat varies most. The gyro peak
+usually comes 25–140 ms before the 4th dip, so errors against it read late.
+In two fast rounds it came after the dip instead (+390 and +500 ms). The fast
+log's 3-dip round is its last, and the log ends before that round's gyro
+window does, so it isn't scored. Dips are reported 63–122 ms after their
+deepest point on average, and the prediction comes at least 230 ms before the
+real SHOOT.
 
 ## Measure on the Pi
 

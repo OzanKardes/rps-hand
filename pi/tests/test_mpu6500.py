@@ -67,8 +67,8 @@ class TestMPU6500(unittest.TestCase):
             ("write", 0x68, 0x1A, 0x03),  # CONFIG: gyro filter 41 Hz
             ("write", 0x68, 0x1D, 0x03),  # ACCEL_CONFIG2: accel filter 44.8 Hz
             ("write", 0x68, 0x19, 4),     # SMPLRT_DIV: 1 kHz / 5 = 200 Hz
-            ("write", 0x68, 0x1C, 0x08),  # ACCEL_CONFIG: +-4 g
-            ("write", 0x68, 0x1B, 0x08),  # GYRO_CONFIG: +-500 deg/s
+            ("write", 0x68, 0x1C, 0x10),  # ACCEL_CONFIG: +-8 g
+            ("write", 0x68, 0x1B, 0x18),  # GYRO_CONFIG: +-2000 deg/s
         ])
         imu.read()
         self.assertEqual(calls[-1], ("burst", 0x68, 0x3B, 14))  # one 14-byte read
@@ -83,15 +83,15 @@ class TestMPU6500(unittest.TestCase):
                     open_chip(who_am_i=chip)
 
     def test_signed_big_endian_decoding(self):
-        data = (be16(8192) + be16(-8192) + be16(-32768)   # accel x, y, z
+        data = (be16(4096) + be16(-4096) + be16(-32768)   # accel x, y, z
                 + be16(3339)                              # temperature
-                + be16(32767) + be16(-1) + be16(131))     # gyro x, y, z
-        self.assertEqual(data[2:6], [0xE0, 0x00, 0x80, 0x00])  # the top bit set: negative
+                + be16(32767) + be16(-1) + be16(164))     # gyro x, y, z
+        self.assertEqual(data[2:6], [0xF0, 0x00, 0x80, 0x00])  # the top bit set: negative
         s = open_chip(data=data)[0].read()
-        self.assertEqual(s.accel, (1.0, -1.0, -4.0))  # 8192 counts per g
-        self.assertAlmostEqual(s.gyro[0], 32767 / 65.5)
-        self.assertAlmostEqual(s.gyro[1], -1 / 65.5)  # FF FF is -1, not 65535
-        self.assertEqual(s.gyro[2], 2.0)
+        self.assertEqual(s.accel, (1.0, -1.0, -8.0))  # 4096 counts per g
+        self.assertAlmostEqual(s.gyro[0], 32767 / 16.4)
+        self.assertAlmostEqual(s.gyro[1], -1 / 16.4)  # FF FF is -1, not 65535
+        self.assertAlmostEqual(s.gyro[2], 10.0)       # 16.4 counts per deg/s
         # The MPU-6500's formula, count / 333.87 + 21 = 31.0 C; the MPU-6050's
         # (count / 340 + 36.53) would give 46.3 C.
         self.assertAlmostEqual(s.temp_c, 31.0, places=2)

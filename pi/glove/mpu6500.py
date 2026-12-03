@@ -45,12 +45,13 @@ WAKE_PLL = 0x01         # PWR_MGMT_1: awake (SLEEP = 0), clocked by the gyro's P
 GYRO_DLPF_41HZ = 0x03   # CONFIG: gyro filter 41 Hz (5.9 ms delay), internal rate 1 kHz (RM p. 13)
 ACCEL_DLPF_44HZ = 0x03  # ACCEL_CONFIG2: accel filter 44.8 Hz (4.88 ms delay); reset 0x00 = 218 Hz (RM p. 15)
 DIV_200HZ = 4           # SMPLRT_DIV: 1 kHz / (1 + 4) = 200 Hz
-ACCEL_4G = 0x08         # ACCEL_CONFIG bits 4-3 = 01: +-4 g
-GYRO_500DPS = 0x08      # GYRO_CONFIG bits 4-3 = 01: +-500 deg/s (bits 1-0 = 00 keep the filter on)
+# The widest ranges: at +-4 g and +-500 deg/s, arm-pump logs clipped at -4 g and -500 deg/s.
+ACCEL_8G = 0x10         # ACCEL_CONFIG bits 4-3 = 10: +-8 g
+GYRO_2000DPS = 0x18     # GYRO_CONFIG bits 4-3 = 11: +-2000 deg/s (bits 1-0 = 00 keep the filter on)
 
 SAMPLE_HZ = 200
-ACCEL_LSB_PER_G = 8192.0         # counts per g at +-4 g (PS p. 9)
-GYRO_LSB_PER_DPS = 65.5          # counts per deg/s at +-500 deg/s (PS p. 8)
+ACCEL_LSB_PER_G = 4096.0         # counts per g at +-8 g (PS p. 9)
+GYRO_LSB_PER_DPS = 16.4          # counts per deg/s at +-2000 deg/s (PS p. 8)
 TEMP_LSB_PER_C = 333.87          # temperature in C = count / 333.87 + 21 (PS p. 12, RM p. 33),
 TEMP_AT_ZERO_C = 21.0            # not the MPU-6050's count / 340 + 36.53
 WAKE_S = 0.100                   # wait after waking it, before talking to it again
@@ -116,11 +117,11 @@ class MPU6500:
             raise RuntimeError(f"the chip at 0x{self.address:02X} says WHO_AM_I = 0x{chip_id:02X}, "
                                f"expected {expected}. A different chip? (0x68 = MPU-6050)")
         for register, value in ((CONFIG, GYRO_DLPF_41HZ), (ACCEL_CONFIG2, ACCEL_DLPF_44HZ),
-                                (SMPLRT_DIV, DIV_200HZ), (ACCEL_CONFIG, ACCEL_4G),
-                                (GYRO_CONFIG, GYRO_500DPS)):
+                                (SMPLRT_DIV, DIV_200HZ), (ACCEL_CONFIG, ACCEL_8G),
+                                (GYRO_CONFIG, GYRO_2000DPS)):
             self.bus.write_byte_data(self.address, register, value)
         self.say(f"{CHIP_IDS[chip_id]} at 0x{self.address:02X} on bus {bus}: "
-                 f"+-4 g, +-500 deg/s, {SAMPLE_HZ} Hz, ~44 Hz filters")
+                 f"+-8 g, +-2000 deg/s, {SAMPLE_HZ} Hz, ~44 Hz filters")
 
     def _fall_back(self, why):
         self.dry_run = True
