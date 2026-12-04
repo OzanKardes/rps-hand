@@ -25,7 +25,8 @@ Audio events are the tuples from audio/cadence.py, timed with time.monotonic():
     ("beat", t, n, predicted_shoot), ("shoot", t, detected_at), ("reject", t, reason)
 With main.py --beats imu, glove/imu_beats.py gives the same beat and shoot tuples
 from the arm pumps instead, and with --beats metronome, control/metronome.py
-gives them on a fixed tempo.
+gives them on a fixed tempo, plus ("ready", t, beat_1) two beats before each
+beat 1: the cue's READY. The game logs it and changes nothing else.
 
 run() at the bottom is the main loop, with the safety net: whatever happens, the
 hand ends with safe_stop().
@@ -93,6 +94,8 @@ class Game:
             self._on_shoot(*event[1:])
         elif kind == "reject":
             self._on_reject(*event[1:])
+        elif kind == "ready":
+            self._on_ready(*event[1:])
 
     def _on_beat(self, t, n, predicted):
         expected = "" if predicted is None else f", SHOOT expected at {self.log.rel(predicted)}"
@@ -136,6 +139,13 @@ class Game:
         self.policy.shoot_confirmed(detected_at)
         if self.state == THROWING:
             self._show_result("SHOOT confirmed")
+
+    def _on_ready(self, _t, beat_1):
+        """The beat source knows when the next round starts (the metronome): only the
+        player is warned, the game does nothing else."""
+        self.log.say(self.beat_source, f"get ready: beat 1 at {self.log.rel(beat_1)}")
+        if self.cue is not None:
+            self.cue.ready(beat_1)
 
     def _on_reject(self, _t, reason):
         self.log.say("AUDIO", f"not SHOOT: {reason}")

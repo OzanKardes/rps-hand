@@ -121,6 +121,13 @@ def parse_args():
         ap.error(f"--round-gap-s {args.round_gap_s:g} is too short: the next beat 1 would "
                  f"come while the last result is still showing. Use more than "
                  f"{min_round_gap_s(args.hand):g} s")
+    if args.beats == "metronome":
+        from control.metronome import READY_BEATS
+        ready_s = READY_BEATS * 60 / args.bpm
+        if args.round_gap_s < ready_s:
+            ap.error(f"--round-gap-s {args.round_gap_s:g} is too short at {args.bpm:g} bpm: READY "
+                     f"comes {READY_BEATS} beats ({ready_s:g} s) before beat 1, after the last "
+                     f"SHOOT. Use at least {ready_s:g} s")
     if args.audio != ["live"] and not (len(args.audio) == 2 and args.audio[0] == "file"):
         ap.error("--audio must be 'live' or 'file PATH'")
     if args.play_test and not args.person:
@@ -275,6 +282,7 @@ def main():
     if args.show:
         from vision.display import CameraWindow, Display
         window = CameraWindow(Display(), vision, clock, cue,
+                              rounds=beats if args.beats == "metronome" else None,
                               say=lambda message: log.say("WINDOW", message))
     play_test = None
     if args.play_test:

@@ -3,6 +3,8 @@
 Game calls it: one big line on its own for each beat it counts (ROCK, PAPER,
 SCISSORS) and for SHOOT! once the clock reaches the predicted SHOOT time, each
 followed by the terminal bell (\\a), so a beep plays (over SSH, on the laptop).
+With the metronome, whose times are known, READY comes the same way two beats
+before each beat 1.
 Once the result is judged, one line in plain words:
 
     YOU: rock   HAND: paper   -> HAND WINS
@@ -29,15 +31,20 @@ def show(line):
 class Cue:
     def __init__(self, out=show, clock=None):
         self.out, self.clock = out, clock or Clock()
-        self.word = self.word_t = None  # the last big word, and when it came
-        self.result_line = None         # the last round's result line
+        self.word = self.word_until = None  # the last big word, and until when it is current
+        self.result_line = None             # the last round's result line
 
-    def current(self, hold_s=CUE_HOLD_S):
-        """The big word while it is current: from its beat until the next cue line
-        (the next word, or the round's result), at most hold_s. Otherwise None."""
-        if self.word is None or self.clock.now() - self.word_t > hold_s:
+    def current(self):
+        """The big word while it is current: from its cue until the next cue line (the
+        next word, or the round's result), at most CUE_HOLD_S (READY: until beat 1).
+        Otherwise None."""
+        if self.word is None or self.clock.now() > self.word_until:
             return None
         return self.word
+
+    def ready(self, beat_1):
+        """The next round's beat 1 comes at beat_1 (known with the metronome): READY."""
+        self._big("READY", until=beat_1)
 
     def beat(self, n):
         """Beat 1, 2 or 3: ROCK, PAPER or SCISSORS."""
@@ -56,12 +63,15 @@ class Cue:
         """The round ended without a result."""
         self._result(f"NO RESULT: {why}")
 
-    def _big(self, word):
-        self.word, self.word_t = word, self.clock.now()
+    def _big(self, word, until=None):
+        self.word = word
+        self.word_until = self.clock.now() + CUE_HOLD_S if until is None else until
         self._print(f"  {' '.join(word)}  ".center(WIDTH, "=") + "\a")
 
     def _result(self, line):
-        self.word, self.result_line = None, line
+        if self.word != "READY":  # a late result doesn't end the next round's READY
+            self.word = None
+        self.result_line = line
         self._print(line)
 
     def _print(self, line):

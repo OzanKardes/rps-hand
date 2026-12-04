@@ -156,6 +156,20 @@ def play(g):
     run(g.game, g.audio, g.hand, g.vision, g.log)
 
 
+def play_metronome(g, metro, rounds=1, until_s=30):
+    """run()'s loop with a control.metronome.Metronome (which never ends) until rounds
+    rounds are logged."""
+    g.hand.start()
+    g.game.start()
+    g.vision.start()
+    metro.start()
+    while len(g.log.rounds) < rounds and g.clock.now() < until_s:
+        event = metro.get(timeout=g.game.wait_s())
+        if event is not None:
+            g.game.handle(event)
+        g.game.tick()
+
+
 def hand_commands(g):
     """The FakeHand commands in order, without their times."""
     return [command for _, command in g.hand.history]

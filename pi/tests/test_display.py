@@ -20,6 +20,7 @@ from unittest import mock
 import numpy as np
 
 import main
+from control.metronome import Metronome
 from control.state_machine import run
 from tests.helpers import chant, make_game
 from vision.display import SHOW_EVERY_S, CameraWindow, Display, cv2
@@ -48,15 +49,15 @@ class Framed:
 
 
 class FakeDisplay:
-    """Stands in for Display: records each show() as (time, cue, result), and
+    """Stands in for Display: records each show() as (time, cue, result, wait), and
     returns "q" from the first show() at or after q_at."""
 
     def __init__(self, clock, q_at=None):
         self.clock, self.q_at = clock, q_at
         self.shown, self.closed = [], False
 
-    def show(self, frame, prediction, cue, result, fps):
-        self.shown.append((self.clock.now(), cue, result))
+    def show(self, frame, prediction, cue, result, fps, wait):
+        self.shown.append((self.clock.now(), cue, result, wait))
         return "q" if self.q_at is not None and self.clock.now() >= self.q_at else None
 
     def close(self):
@@ -83,20 +84,21 @@ class InTheGame(unittest.TestCase):
         self.assertEqual(shown.cues, plain.cues)
 
     def test_at_most_every_33_ms(self):
-        times = [t for t, _, _ in play(show=True).window.display.shown]
+        times = [t for t, *_ in play(show=True).window.display.shown]
         self.assertGreaterEqual(min(b - a for a, b in zip(times, times[1:])), SHOW_EVERY_S - 1e-9)
 
     def test_shows_the_cue_while_current_and_the_result(self):
         g = play(show=True)
         shown = g.window.display.shown
-        cues = [cue for _, cue, _ in shown if cue]
+        cues = [cue for _, cue, *_ in shown if cue]
         self.assertEqual([c for i, c in enumerate(cues) if i == 0 or cues[i - 1] != c],
                          ["ROCK", "PAPER", "SCISSORS", "SHOOT!"])
         (shoot_t, _), = [(t, line) for t, line in g.cues if "S H O O T" in line]
-        first_shoot = min(t for t, cue, _ in shown if cue == "SHOOT!")
+        first_shoot = min(t for t, cue, *_ in shown if cue == "SHOOT!")
         self.assertLess(first_shoot - shoot_t, SHOW_EVERY_S + 1e-9)  # on screen within 33 ms
         self.assertEqual(shown[-1][2], HAND_WINS)  # the result, once judged
         self.assertIsNone(shown[-1][1])            # the result ends SHOOT!
+        self.assertEqual({wait for *_, wait in shown}, {None})  # the chant: no next round known
 
     def test_q_stops_the_game_as_ctrl_c_does(self):
         g = play(show=True, q_at=2.2)  # beat 3 came at 2.09 s: a round is in play
@@ -114,6 +116,29 @@ class InTheGame(unittest.TestCase):
         self.assertEqual(g.window.shows, n)
         self.assertIn(f"WINDOW {n} frames shown, ", g.lines[-1])
         self.assertIn(" ms per show() on average", g.lines[-1])
+
+
+class WithTheMetronome(unittest.TestCase):
+    def test_ready_and_a_bar_that_fills_until_the_next_round(self):
+        # READY at 0 and 4.5 s, beat 1 at 1.0 and 5.5 s, SHOOT at 2.5 s
+        g = make_game([(0.0, "rock", 0.95), (2.53, "paper", 0.9)], [], beat_source="METRO",
+                      cue=True)
+        metro = Metronome(clock=g.clock)
+        display = FakeDisplay(g.clock, q_at=6.0)  # q ends the (endless) metronome
+        window = CameraWindow(display, Framed(g.vision), g.clock, g.game.cue, rounds=metro,
+                              say=lambda message: None)
+        run(g.game, metro, g.hand, g.vision, g.log, window=window)
+        result_t = next(t for t, line in g.cues if line.startswith("YOU:"))  # 3.17 s
+        for t, cue, _, wait in display.shown:
+            if t < 0.99:                                   # before round 1: READY, the bar fills
+                self.assertEqual(cue, "READY")
+                self.assertAlmostEqual(wait, t / 1.0)
+            elif 1.01 < t < 2.49 or t > 5.51:              # in a round: no bar
+                self.assertIsNone(wait)
+            elif 2.51 < t < 5.49:                          # SHOOT to the next beat 1
+                self.assertAlmostEqual(wait, (t - 2.5) / 3.0)
+                expected = "SHOOT!" if t < result_t else "READY" if t > 4.51 else None
+                self.assertEqual(cue, expected, t)         # READY two beats before beat 1
 
 
 class ShowFlag(unittest.TestCase):
@@ -157,6 +182,13 @@ class Drawing(unittest.TestCase):
                 image = d.draw(frame, *args)
                 self.assertEqual((image.shape, image.dtype), ((480, 640, 3), np.uint8))
         np.testing.assert_array_equal(FRAME, before)
+
+    def test_the_wait_bar_fills_from_the_left(self):
+        d = Display()
+        bar = d.draw(FRAME, wait=0.25)[-3]  # a row inside the bar, 8 px along the bottom
+        self.assertEqual((tuple(bar[10]), tuple(bar[630])), ((122, 175, 27), (60, 60, 60)))
+        no_bar = d.draw(FRAME)[-3]          # no wait: the frame itself
+        self.assertEqual(tuple(no_bar[10]), (FRAME[238, 5],) * 3)
 
     def test_camera_view_snapshot(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))

@@ -103,7 +103,10 @@ without a model, frames only (`tools/camera_view.py --no-model`).
 over SSH) opens a window showing the newest frame, scaled up 2x, with the
 model's top label and probability, a bar per class, the cue word (ROCK /
 PAPER / SCISSORS / SHOOT!) large in the centre while it is current, the last
-round's result and the camera and model fps. The game loop draws it from the
+round's result and the camera and model fps. With `--beats metronome`, whose
+times are known, it also shows READY two beats before each beat 1 and, between
+rounds, a thin bar along the bottom that fills up until the next round starts
+(the IMU and the chant give no warning, so nothing extra). The game loop draws it from the
 main thread at most every 33 ms (`cv2.waitKey(1)` each time); q in the window
 stops the game as Ctrl+C does, and on stop it prints how long a `show()` took
 on average. A test with a fake window checks that the game makes the same moves

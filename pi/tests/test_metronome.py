@@ -14,7 +14,7 @@ import main
 from clock import SimClock
 from control.metronome import Metronome
 from control.state_machine import RESULT, THROWING
-from tests.helpers import make_game
+from tests.helpers import make_game, play_metronome
 
 
 class EventTimes(unittest.TestCase):
@@ -23,14 +23,15 @@ class EventTimes(unittest.TestCase):
         metro = Metronome(bpm=120, round_gap_s=3.0, clock=clock)
         metro.start()
         got = []
-        for _ in range(12):
+        for _ in range(15):
             event = metro.get(timeout=10)
             self.assertAlmostEqual(clock.now(), event[1])  # given out at its own time
             got.append(event)
         expected = []
-        for beat_1 in (0.5, 5.0, 9.5):  # one beat after start, then 3 beats + 3 s gap apart
+        for beat_1 in (1.0, 5.5, 10.0):  # two beats after start, then 3 beats + 3 s gap apart
             shoot_t = beat_1 + 1.5
-            expected += [("beat", beat_1, 1, None), ("beat", beat_1 + 0.5, 2, None),
+            expected += [("ready", beat_1 - 1.0, beat_1),  # READY two beats before beat 1
+                         ("beat", beat_1, 1, None), ("beat", beat_1 + 0.5, 2, None),
                          ("beat", beat_1 + 1.0, 3, shoot_t), ("shoot", shoot_t, shoot_t)]
         self.assertEqual(len(got), len(expected))
         for g, e in zip(got, expected):
@@ -45,31 +46,62 @@ class EventTimes(unittest.TestCase):
         clock = SimClock()
         metro = Metronome(clock=clock)
         metro.start()
-        self.assertIsNone(metro.get(timeout=0.2))  # beat 1 is at 0.5 s
+        self.assertEqual(metro.get(timeout=0.2), ("ready", 0.0, 1.0))  # at once: at start()
+        self.assertIsNone(metro.get(timeout=0.2))  # beat 1 is at 1.0 s
         self.assertAlmostEqual(clock.now(), 0.2)
+
+    def test_the_wait_between_rounds(self):
+        clock = SimClock()
+        metro = Metronome(clock=clock)  # beat 1 at 1.0 and 5.5 s, SHOOT at 2.5 s
+        self.assertIsNone(metro.next_round())  # not started
+        metro.start()
+        for t, expected in [(0.0, (0.0, 1.0)), (0.7, (0.0, 1.0)), (1.2, None),  # in a round
+                            (2.6, (2.5, 5.5)), (5.5, (2.5, 5.5)), (5.6, None)]:
+            clock.advance_to(t)
+            self.assertEqual(metro.next_round(), expected, t)
+
+    def test_a_gap_shorter_than_two_beats_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "less than 2 beats"):
+            Metronome(bpm=60, round_gap_s=1.8)  # READY would come before the last SHOOT
+
+
+class WithoutReady:
+    """The metronome's events without its READYs."""
+
+    def __init__(self, metro):
+        self.metro = metro
+
+    def start(self):
+        self.metro.start()
+
+    def get(self, timeout):
+        event = self.metro.get(timeout)
+        return None if event is not None and event[0] == "ready" else event
 
 
 class ThroughTheGame(unittest.TestCase):
     def test_one_round(self):
-        # beats at 0.5, 1.0, 1.5 s, SHOOT at 2.0 s; the human pumps a fist, then shows paper
-        g = make_game([(0.4, "rock", 0.95), (2.03, "paper", 0.9)], [], beat_source="METRO")
-        metro = Metronome(clock=g.clock)
-        g.hand.start()
-        g.game.start()
-        g.vision.start()
-        metro.start()
-        while not g.log.rounds and g.clock.now() < 10:  # run()'s loop, until the round is logged
-            event = metro.get(timeout=g.game.wait_s())
-            if event is not None:
-                g.game.handle(event)
-            g.game.tick()
+        # READY at 0, beats at 1.0, 1.5, 2.0 s, SHOOT at 2.5 s; the human pumps a fist,
+        # then shows paper
+        g = make_game([(0.9, "rock", 0.95), (2.53, "paper", 0.9)], [], beat_source="METRO")
+        play_metronome(g, Metronome(clock=g.clock))
         self.assertIn((THROWING, RESULT), [(old, new) for _, old, new in g.game.transitions])
         self.assertEqual(len(g.log.rounds), 1)
         r = g.log.rounds[0]
-        self.assertAlmostEqual(r.pred, 2.0)
-        self.assertAlmostEqual(r.confirmed, 2.0)
+        self.assertAlmostEqual(r.pred, 2.5)
+        self.assertAlmostEqual(r.confirmed, 2.5)
         self.assertEqual((r.decision.move, r.outcome), ("scissors", "win"))
         self.assertEqual(sum(c == "pump" for _, c in g.hand.history), 3)  # the hand counted
+
+    def test_ready_changes_nothing_in_the_game(self):
+        def moves(wrap):
+            g = make_game([(0.9, "rock", 0.95), (2.53, "paper", 0.9), (5.4, "rock", 0.95),
+                           (7.03, "scissors", 0.9)], [], beat_source="METRO", cue=True)
+            play_metronome(g, wrap(Metronome(clock=g.clock)), rounds=2)
+            return g.hand.history, g.game.transitions
+
+        with_ready, without = moves(lambda metro: metro), moves(WithoutReady)
+        self.assertEqual(with_ready, without)  # the same moves at the same times
 
 
 class GapFlag(unittest.TestCase):
@@ -91,6 +123,11 @@ class GapFlag(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.parse("--beats", "metronome", "--round-gap-s", "1.0")
         self.assertIn("Use more than 1.5 s", self.stderr)  # result hold + deadline + slowest throw
+
+    def test_a_gap_shorter_than_two_beats_is_refused(self):
+        with self.assertRaises(SystemExit):
+            self.parse("--beats", "metronome", "--bpm", "60", "--round-gap-s", "1.8")
+        self.assertIn("READY comes 2 beats (2 s) before beat 1", self.stderr)
 
     def test_metronome_flags_only_with_the_metronome(self):
         with self.assertRaises(SystemExit):

@@ -16,7 +16,7 @@ from clock import SimClock
 from control.cue import Cue
 from control.metronome import Metronome
 from control.round_log import RoundLog
-from tests.helpers import BEAT_DELAY, chant, make_game, play
+from tests.helpers import BEAT_DELAY, chant, make_game, play, play_metronome
 
 SCRIPT = [(0.9, "rock", 0.95), (2.53, "paper", 0.9)]  # pumps a fist, shows paper after SHOOT
 HAND_WINS = "YOU: paper   HAND: scissors   -> HAND WINS"
@@ -29,27 +29,28 @@ def word(line):
 
 class WithTheMetronome(unittest.TestCase):
     def test_in_order_and_on_time(self):
-        g = make_game([(0.4, "rock", 0.95), (2.03, "paper", 0.9)], [], beat_source="METRO",
-                      cue=True)
-        metro = Metronome(clock=g.clock)  # beats at 0.5, 1.0 and 1.5 s, SHOOT at 2.0 s
-        g.hand.start()
-        g.game.start()
-        g.vision.start()
-        metro.start()
-        while not g.log.rounds and g.clock.now() < 10:  # run()'s loop, until the round is logged
-            event = metro.get(timeout=g.game.wait_s())
-            if event is not None:
-                g.game.handle(event)
-            g.game.tick()
-        self.assertEqual([word(line) for _, line in g.cues],
-                         ["ROCK", "PAPER", "SCISSORS", "SHOOT!", HAND_WINS])
+        g = make_game(SCRIPT, [], beat_source="METRO", cue=True)
+        play_metronome(g, Metronome(clock=g.clock))  # READY at 0 s, beats at 1.0, 1.5 and
+        self.assertEqual([word(line) for _, line in g.cues],    # 2.0 s, SHOOT at 2.5 s
+                         ["READY", "ROCK", "PAPER", "SCISSORS", "SHOOT!", HAND_WINS])
         times = [t for t, _ in g.cues]
-        for t, expected in zip(times, (0.5, 1.0, 1.5, 2.0)):
+        for t, expected in zip(times, (0.0, 1.0, 1.5, 2.0, 2.5)):
             self.assertAlmostEqual(t, expected)
-        self.assertGreater(times[4], times[3])
-        rock = g.cues[0][1]
+        self.assertGreater(times[5], times[4])
+        rock = g.cues[1][1]
         self.assertTrue(rock.startswith("=====") and "  R O C K  " in rock, rock)  # big, alone
-        self.assertEqual([line.endswith("\a") for _, line in g.cues], [True] * 4 + [False])
+        self.assertEqual([line.endswith("\a") for _, line in g.cues], [True] * 5 + [False])
+
+    def test_ready_comes_two_beats_before_each_beat_1(self):
+        for bpm in (120, 90):
+            with self.subTest(bpm=bpm):
+                g = make_game(SCRIPT, [], beat_source="METRO", cue=True)
+                play_metronome(g, Metronome(bpm=bpm, clock=g.clock), rounds=2)
+                ready = [t for t, line in g.cues if word(line) == "READY"]
+                rock = [t for t, line in g.cues if word(line) == "ROCK"]
+                self.assertEqual(len(ready), 2)
+                for r, b in zip(ready, rock):
+                    self.assertAlmostEqual(b - r, 2 * 60 / bpm)
 
 
 class WithTheChant(unittest.TestCase):

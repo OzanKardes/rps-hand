@@ -3,8 +3,10 @@
 Display draws one camera frame, scaled up 2x, with what the game knows: the
 model's top label and its probability in big text, a small bar per class (rock,
 paper, scissors, none), the cue word (ROCK / PAPER / SCISSORS / SHOOT!) large in
-the centre while it is current, the last round's result line, and the camera's
-and the model's frame rates. draw() makes the image (tools/camera_view.py
+the centre while it is current, the last round's result line, the camera's
+and the model's frame rates, and, between rounds when the next one's start is
+known (the metronome), a thin bar along the bottom that fills up until it
+starts. draw() makes the image (tools/camera_view.py
 --snapshot saves it, no screen needed); show() puts it in the window.
 
 CameraWindow calls Display.show() from a loop - the game's, in the main thread -
@@ -26,9 +28,10 @@ from vision.gesture import LABELS
 SHOW_EVERY_S = 0.033  # CameraWindow: one show() at most this often
 SCALE = 2             # the frame is shown this many times bigger
 NAME = "rps-hand camera"
-WHITE, BLACK, GREY = (255, 255, 255), (0, 0, 0), (160, 160, 160)
+WHITE, BLACK, GREY, DARK = (255, 255, 255), (0, 0, 0), (160, 160, 160), (60, 60, 60)
 BAR = (214, 120, 42)    # BGR of #2a78d6: one hue for every class's bar
 SHOOT = (48, 114, 244)  # BGR of #f47230: SHOOT! stands out from the beat words
+WAIT = (122, 175, 27)   # BGR of #1baf7a: the wait bar's fill, seen on light and dark scenes
 FONT = 0                # cv2.FONT_HERSHEY_SIMPLEX
 
 
@@ -64,11 +67,12 @@ class Display:
         # the bars start after the widest class name, whichever font this OpenCV draws
         self.bar_x = 28 + max(cv2.getTextSize(label, FONT, 0.55, 1)[0][0] for label in LABELS)
 
-    def draw(self, frame, prediction=None, cue=None, result=None, fps=(None, None)):
+    def draw(self, frame, prediction=None, cue=None, result=None, fps=(None, None), wait=None):
         """The window's image: frame (BGR or greyscale) scaled up 2x, with drawn on it
         prediction (a GesturePrediction, or None), cue (the word that is current, or
-        None), result (the last round's result line, or None) and fps ((camera, model),
-        either None if unknown). frame itself is left as it is."""
+        None), result (the last round's result line, or None), fps ((camera, model),
+        either None if unknown) and wait (how far through the wait for the next round,
+        0 to 1, or None for no bar). frame itself is left as it is."""
         image = frame if frame.ndim == 3 else cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
         image = cv2.resize(image, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_NEAREST)
         h, w = image.shape[:2]
@@ -92,11 +96,15 @@ class Display:
         if result:
             scale, _, _ = fit(result, 0.8, 2, w - 32)
             text(image, result, (16, h - 18), scale, 2)
+        if wait is not None:  # thin, along the bottom, filling up until the next round
+            cv2.rectangle(image, (0, h - 8), (w - 1, h - 1), DARK, -1)
+            cv2.rectangle(image, (0, h - 8), (round((w - 1) * min(max(wait, 0.0), 1.0)), h - 1),
+                          WAIT, -1)
         return image
 
-    def show(self, frame, prediction=None, cue=None, result=None, fps=(None, None)):
+    def show(self, frame, prediction=None, cue=None, result=None, fps=(None, None), wait=None):
         """Draw into the window. Returns the key pressed (cv2.waitKey(1)), or None."""
-        cv2.imshow(self.name, self.draw(frame, prediction, cue, result, fps))
+        cv2.imshow(self.name, self.draw(frame, prediction, cue, result, fps, wait))
         self.opened = True
         key = cv2.waitKey(1)
         return None if key == -1 else chr(key & 0xFF)
@@ -114,10 +122,13 @@ class Display:
 class CameraWindow:
     """Shows the newest frame of vision (RealVision: latest_frame(), latest(),
     rates()) in display, with cue's word and result line (a control.cue.Cue, or
-    None). update() is called each time round a loop; clock is that loop's."""
+    None) and, if rounds knows when the next round starts (the Metronome:
+    next_round()), the bar for the wait. update() is called each time round a
+    loop; clock is that loop's."""
 
-    def __init__(self, display, vision, clock, cue=None, say=print):
+    def __init__(self, display, vision, clock, cue=None, rounds=None, say=print):
         self.display, self.vision, self.clock, self.cue, self.say = display, vision, clock, cue, say
+        self.rounds = rounds
         self.next_t = None  # when the next show() is due
         self.shows = 0      # show() calls
         self.show_s = 0.0   # time spent in them, in total
@@ -131,8 +142,11 @@ class CameraWindow:
             return False
         self.next_t = now + SHOW_EVERY_S
         cue, result = (self.cue.current(), self.cue.result_line) if self.cue else (None, None)
+        gap = self.rounds.next_round() if self.rounds is not None else None
+        wait = None if gap is None else (now - gap[0]) / max(gap[1] - gap[0], 1e-9)
         started = time.perf_counter()
-        key = self.display.show(latest[0], self.vision.latest(), cue, result, self.vision.rates())
+        key = self.display.show(latest[0], self.vision.latest(), cue, result, self.vision.rates(),
+                                wait)
         self.show_s += time.perf_counter() - started
         self.shows += 1
         return key in ("q", "Q")

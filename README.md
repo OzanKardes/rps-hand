@@ -106,16 +106,16 @@ venv active:
 | `--hand` | `fake`, `real` | `fake` |
 | `--beats` | where beats and SHOOT come from: `audio` (the chant), `imu` (arm pumps on the MPU-6500, `pi/glove/imu_beats.py`), `imu-fake` (a fake IMU pumping every 0.5 s), `metronome` (the hand counts the rounds, `pi/control/metronome.py`). Only `audio` opens the mic | `audio` |
 | `--bpm` | `--beats metronome` only: beats per minute | `120` |
-| `--round-gap-s` | `--beats metronome` only: seconds from SHOOT to the next beat 1. Must be longer than RESULT can last (`result_hold_ms` + `deadline_ms` + the slowest throw: 1.5 s with the fake hand) | `3.0` |
+| `--round-gap-s` | `--beats metronome` only: seconds from SHOOT to the next beat 1. Must be longer than RESULT can last (`result_hold_ms` + `deadline_ms` + the slowest throw: 1.5 s with the fake hand), and at least two beats, as READY comes two beats before beat 1 | `3.0` |
 | `--audio` | `--beats audio` only: `live` (PS3 Eye mic, else the default mic), or `file PATH` | `live` |
 | `--policy` | `hold` (read the throw as it forms), `fixed` | `hold` |
 | `--play-test` | ask what you threw after each round and score the camera (`pi/control/README.md`, "Play test") | off |
 | `--person` | participant ID for `--play-test`, e.g. `p01` | – |
 | `--glove` | `off`, `fake` (the fake glove plays throws by itself), `live` (the ADS1115 on I2C bus 1), fused with the camera (`pi/control/README.md`, "Camera + glove") | `off` |
 | `--glove-pid` | whose glove calibration (`data/glove_calib/<pid>.json`); needed for `live` | the fake glove's own volts |
-| `--cue` | `on`: on each beat the game counts, ROCK / PAPER / SCISSORS as one big line with a beep (`\a`; over SSH it plays on the laptop), SHOOT! when the clock reaches the predicted SHOOT time, and after each round the result in plain words, e.g. `YOU: rock   HAND: paper   -> HAND WINS` (`pi/control/cue.py`); `off` | `on` with `--beats metronome`, else `off` |
+| `--cue` | `on`: on each beat the game counts, ROCK / PAPER / SCISSORS as one big line with a beep (`\a`; over SSH it plays on the laptop), SHOOT! when the clock reaches the predicted SHOOT time, and after each round the result in plain words, e.g. `YOU: rock   HAND: paper   -> HAND WINS` (`pi/control/cue.py`). With `--beats metronome`, also READY two beats before each beat 1 (the first round starts two beats after the game does); `off` | `on` with `--beats metronome`, else `off` |
 | `--quiet` | hide the log lines, so only the cue, the results and errors show; needs the cue on | off |
-| `--show` | `--vision real` only: a camera window, scaled up 2x, with the model's top label and a bar per class, the cue word large while it is current, the last result and the camera and model fps (`pi/vision/display.py`). Drawn from the game loop at most every 33 ms; q in the window stops the game as Ctrl+C does. Needs a screen: the Pi's desktop, or `DISPLAY=:0` over SSH. Without the game: `tools/camera_view.py` | off |
+| `--show` | `--vision real` only: a camera window, scaled up 2x, with the model's top label and a bar per class, the cue word large while it is current, the last result and the camera and model fps (`pi/vision/display.py`); with `--beats metronome`, also READY and, between rounds, a thin bar that fills up until the next one starts. Drawn from the game loop at most every 33 ms; q in the window stops the game as Ctrl+C does. Needs a screen: the Pi's desktop, or `DISPLAY=:0` over SSH. Without the game: `tools/camera_view.py` | off |
 | `--judge` | who judges the human's throw for win/lose: `camera`, `glove` (alone), `fused` (both, `pi/fusion.py`), or `auto`: the glove with `--vision off`, fused with a camera and a glove, else the camera. `glove`/`fused` need `--glove`; `camera`/`fused` need a camera | `auto` |
 
 It prints every event (beats, state changes, decisions, hand commands), a summary

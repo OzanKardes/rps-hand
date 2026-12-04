@@ -26,13 +26,17 @@ Files:
   (ROCK, PAPER, SCISSORS), SHOOT! when the clock reaches the predicted SHOOT
   time (the first `tick()` after it, so up to `poll_ms` late), and the judged
   result in plain words (or `NO RESULT` and why). It only prints, so it never
-  delays the game loop. It also keeps the current word and the last result for
+  delays the game loop. With the metronome, READY comes the same way two beats
+  before each beat 1. It also keeps the current word and the last result for
   the camera window (`--show`), even with `--cue off`
 - `play_test.py` – `main.py --play-test`: after each round, ask what the player
   really threw and score the camera (below)
 - `metronome.py` – `main.py --beats metronome`: the hand counts the rounds
   itself (beats 1–3 and SHOOT on a fixed tempo, then `--round-gap-s`), with
-  the same events as the audio
+  the same events as the audio, plus a READY event two beats before each
+  beat 1 (the first beat 1 comes two beats after the start); the game only
+  logs it and passes it to the cue. `next_round()` gives the wait between
+  rounds for the camera window's bar
 - `../fusion.py` – camera + glove → the one reading the policy acts on (below)
 
 ## The game
