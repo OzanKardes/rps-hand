@@ -75,7 +75,7 @@ class RealHand(Hand):
     def throw(self, gesture):
         if gesture not in GESTURES:
             raise ValueError(f"not a gesture: {gesture!r} (expected one of {GESTURES})")
-        self._move(_targets(gesture, ELBOW_DOWN), f"throw {gesture}")
+        self._move(_targets(gesture, ELBOW_UP), f"throw {gesture}")   # 4 Dec: throw with the elbow up (was ELBOW_DOWN)
 
     def reset(self):
         self._move(REST, "reset")

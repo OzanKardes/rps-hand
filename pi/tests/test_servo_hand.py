@@ -230,13 +230,15 @@ class TestRealHandPump(unittest.TestCase):
         time.sleep(PUMP_DOWN_S + 0.1)
         self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN), pulse(ELBOW_UP)])
 
-    def test_pump_then_throw_never_lifts_the_elbow(self):
+    def test_pump_then_throw_lands_with_the_elbow_up(self):
+        # 4 Dec: the throw lands with the elbow up (was down). The pump's pending
+        # up-stroke is cancelled by the throw, so the elbow gets exactly one write.
         self.hand.pump()
         t = time.monotonic()
         self.hand.throw("paper")
         time.sleep(PUMP_DOWN_S + 0.1)
-        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN)])
-        self.assertEqual(self.rec.last(ELBOW), pulse(ELBOW_DOWN))
+        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_UP)])
+        self.assertEqual(self.rec.last(ELBOW), pulse(ELBOW_UP))
 
     def test_pump_then_safe_stop_never_lifts_the_elbow(self):
         self.hand.pump()
