@@ -91,7 +91,8 @@ class ThroughTheGame(unittest.TestCase):
         self.assertAlmostEqual(r.pred, 2.5)
         self.assertAlmostEqual(r.confirmed, 2.5)
         self.assertEqual((r.decision.move, r.outcome), ("scissors", "win"))
-        self.assertEqual(sum(c == "pump" for _, c in g.hand.history), 3)  # the hand counted
+        self.assertEqual([c for _, c in g.hand.history if c.startswith("pump")],
+                         ["pump", "pump", "pump(hold_down)"])  # the hand counted
 
     def test_ready_changes_nothing_in_the_game(self):
         def moves(wrap):

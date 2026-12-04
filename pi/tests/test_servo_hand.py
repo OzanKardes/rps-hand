@@ -12,7 +12,8 @@ from unittest import mock
 
 from control.hand import GESTURES
 from control.pca9685 import ALL_LED_OFF_H, FULL_OFF, LED0_ON_L, MAX_US, MIN_US, PRE_SCALE, PCA9685
-from control.real_hand import ELBOW_DOWN, ELBOW_UP, PUMP_DOWN_S, RealHand
+from control.real_hand import (ELBOW_DOWN, ELBOW_SWING_S, ELBOW_UP, MOVE_TIME_S, PUMP_DOWN_S,
+                               RealHand)
 from control.servo_hand import FINGERS, POSES, SERVOS, ServoHand
 from tests.test_hand_contract import HandContract
 
@@ -239,6 +240,27 @@ class TestRealHandPump(unittest.TestCase):
         time.sleep(PUMP_DOWN_S + 0.1)
         self.assertEqual(self.elbow_after(t), [pulse(ELBOW_UP)])
         self.assertEqual(self.rec.last(ELBOW), pulse(ELBOW_UP))
+
+    def test_hold_down_stays_down_until_the_throw_lifts_it(self):
+        t = time.monotonic()
+        self.hand.pump(hold_down=True)  # beat 3
+        time.sleep(PUMP_DOWN_S + 0.1)
+        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN)])  # no up-stroke
+        self.hand.throw("paper")        # the upward swing
+        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN), pulse(ELBOW_UP)])
+
+    def test_hold_down_then_ready_pose_lifts_it(self):  # the round ended without a throw
+        t = time.monotonic()
+        self.hand.pump(hold_down=True)
+        time.sleep(PUMP_DOWN_S + 0.1)
+        self.hand.ready_pose()
+        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN), pulse(ELBOW_UP)])
+
+    def test_a_throw_includes_the_elbows_swing_up(self):
+        for g in GESTURES:
+            with self.subTest(gesture=g):
+                self.assertEqual(self.hand.estimated_move_time_s(g),
+                                 max(MOVE_TIME_S[g], ELBOW_SWING_S))
 
     def test_pump_then_safe_stop_never_lifts_the_elbow(self):
         self.hand.pump()

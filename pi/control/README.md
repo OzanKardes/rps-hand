@@ -54,7 +54,9 @@ Files:
      no SHOOT by pred + 400 ms | wrong 4th word | the chant starts again (beat 1-3)
 ```
 
-The hand pumps on beats 1–3. `pred` is the SHOOT time predicted at beat 3: the
+The hand pumps on beats 1–3. Beat 3's pump stays down (`pump(hold_down=True)`),
+so the throw, which ends with the elbow up, is the upward swing; if the round
+ends without a throw, the idle pose lifts the elbow. `pred` is the SHOOT time predicted at beat 3: the
 start of the vowel of "shoot" (its "sh" starts ~150 ms earlier). On the laptop
 clips SHOOT is confirmed 0–70 ms after `pred`, and beat 3 arrives ~0.5 s before it.
 
@@ -219,8 +221,8 @@ and wrist positions in `POSES` and `WRIST_POSES` in `servo_hand.py`.
 |---|---|---|---|
 | READY | fist | closed | up |
 | REST | open, relaxed | closed | down |
-| rock / scissors | your choice of angles | closed | down |
-| paper | your choice of angles | open | down |
+| rock / scissors | your choice of angles | closed | up (swung up from beat 3's pump) |
+| paper | your choice of angles | open | up (swung up from beat 3's pump) |
 
 The wrist moves in the same command as the fingers (`WRIST_POSES` in
 `servo_hand.py`; open/closed are its `open_us`/`closed_us`).
@@ -231,11 +233,12 @@ The wrist moves in the same command as the fingers (`WRIST_POSES` in
 |---|---|---|---|
 | `start()` | once, at startup | set up PWM, power the servos, go to REST | when ready (may block) |
 | `ready_pose()` | after `start()` and at the end of each round | go to READY | at once |
-| `pump()` | on beats 1, 2 and 3 of the chant | elbow down and back up to READY, one stroke | at once |
-| `throw(g)` | when the game commits, around SHOOT | from READY: elbow down while fingers + wrist form `g` (`"rock"`, `"paper"` or `"scissors"`); `ValueError` for anything else | at once |
+| `pump()` | on beats 1 and 2 of the chant | elbow down and back up to READY, one stroke | at once |
+| `pump(hold_down=True)` | on beat 3, the pump just before SHOOT | elbow down only: it stays down until the next command lifts it (the throw, or `ready_pose()` if the round ends without one) | at once |
+| `throw(g)` | when the game commits, around SHOOT | from beat 3's held-down pump: elbow up while fingers + wrist form `g` (`"rock"`, `"paper"` or `"scissors"`); `ValueError` for anything else | at once |
 | `reset()` | end of round, only if `idle_pose = "rest"` | stop what's in progress, go to REST | at once |
 | `safe_stop()` | on exit, Ctrl+C or any error | go to REST, wait until still, then stop the PWM (or hold) | only once the hand is still |
-| `estimated_move_time_s(g)` | at every throw, to plan the timing | seconds from `throw(g)` until `g` is fully formed, starting from READY | a float, no hardware access |
+| `estimated_move_time_s(g)` | at every throw, to plan the timing | seconds from `throw(g)` until `g` is fully formed and the elbow up, starting from beat 3's held-down pump (`RealHand`: the slower of the fingers, `MOVE_TIME_S`, and the elbow's swing, `ELBOW_SWING_S`) | a float, no hardware access |
 
 (With `idle_pose = "rest"` the game also calls `ready_pose()` on beat 1, to
 wake the hand up before it pumps.)
@@ -255,14 +258,16 @@ wake the hand up before it pumps.)
    `try/except`), must work before `start()`, mid-move and when called twice,
    and returns only once the hand is still. Never cut power mid-move.
 4. **Measure `estimated_move_time_s(g)`**, e.g. from slow-motion video of
-   `throw(g)` from READY to the gesture fully formed. The game uses it to time
+   `throw(g)` from beat 3's held-down pump to the gesture fully formed, elbow up. The game uses it to time
    the throw, and the log uses it to report how late the hand lands. Give each
    gesture its own time if they differ.
 5. Use `time.monotonic()` for any timing (the same clock as the camera and audio).
 
 ### Timing budget
 
-- Beats are ~0.3–0.6 s apart, so `pump()` must finish within one beat.
+- Beats are ~0.3–0.6 s apart. `PUMP_DOWN_S` (0.3 s) gives the elbow a full swing
+  down before the up-stroke, so at 120 bpm (0.5 s beats) the next pump cuts the
+  up-stroke off after ~0.2 s ("the last command wins"); at 90 bpm it has ~0.37 s.
 - `throw(g)` is what matters most. The game commits when it can see the human's
   throw, so the hand lands `estimated_move_time_s(g)` after that. Every ms saved
   here makes the hand look faster than the human; aim for under 200 ms.

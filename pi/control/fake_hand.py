@@ -44,8 +44,11 @@ class FakeHand(Hand):
     def ready_pose(self):
         self._move("ready_pose", "READY", self.cfg.fake_pose_s)
 
-    def pump(self):
-        self._move("pump", "READY", self.cfg.fake_pump_s)
+    def pump(self, hold_down=False):
+        if hold_down:  # stays down until the next command
+            self._move("pump(hold_down)", "DOWN", self.cfg.fake_pump_s)
+        else:
+            self._move("pump", "READY", self.cfg.fake_pump_s)
 
     def throw(self, gesture):
         seconds = self.estimated_move_time_s(gesture)  # ValueError if not a gesture

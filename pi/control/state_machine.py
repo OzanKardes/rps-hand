@@ -119,7 +119,7 @@ class Game:
         if self.state == IDLE and self.cfg.idle_pose == "rest":
             self.hand.ready_pose()  # wake up from REST; the pumping starts on the next beat
         elif n in self.cfg.pump_on_beats:
-            self.hand.pump()
+            self.hand.pump(hold_down=n == 3)  # beat 3 stays down: the throw swings it up
         if n == 3:
             self._arm(predicted)
         elif self.state == IDLE:

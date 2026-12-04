@@ -3,12 +3,14 @@
 The default chant (tests/helpers.chant): beats at 1.0, 1.5, 2.0 s, SHOOT
 predicted at 2.5 s (its "sh" at 2.35 s), confirmed at 2.58 s. The scripted human
 pumps a fist (seen as rock) from 0.9 s and forms their throw around SHOOT.
-FakeHand throw times: rock 0.20 s, paper 0.25 s, scissors 0.30 s.
+FakeHand throw times: rock 0.20 s, paper 0.25 s, scissors 0.30 s. The hand pumps
+on beats 1-3; beat 3's pump stays down (pump(hold_down)) and the throw lifts it.
 """
 
 import unittest
 
 from config import GESTURES
+from control.real_hand import RealHand
 from control.state_machine import ARMED, IDLE, LISTENING, RESULT, THROWING
 from tests.helpers import chant, first_time, hand_commands, make_game, play
 
@@ -32,8 +34,8 @@ class NormalRound(unittest.TestCase):
 
     def test_hand_pumps_then_throws_the_winning_move(self):
         self.assertEqual(hand_commands(self.g),
-                         ["start", "ready_pose", "pump", "pump", "pump", "throw(scissors)",
-                          "ready_pose", "safe_stop", "release"])
+                         ["start", "ready_pose", "pump", "pump", "pump(hold_down)",
+                          "throw(scissors)", "ready_pose", "safe_stop", "release"])
         self.assertEqual(self.r.outcome, "win")
 
     def test_commits_once_the_throw_is_held(self):
@@ -106,7 +108,21 @@ class Timing(unittest.TestCase):
         r = g.log.rounds[0]
         self.assertLess(r.decision.t, pred - 0.30)
         self.assertAlmostEqual(r.throw_sent, pred - 0.30, delta=0.006)  # 0.30 s move
-        self.assertGreaterEqual(r.est_finish, pred)
+        self.assertAlmostEqual(r.est_finish, pred, delta=0.05)  # lands within 50 ms of SHOOT
+
+    def test_the_real_hands_throw_times_land_at_shoot_too(self):
+        # RealHand's throws include the elbow's swing up from beat 3's held-down pump
+        for shown, thrown in [("paper", "scissors"), ("scissors", "rock")]:
+            with self.subTest(shown=shown):
+                items, pred, _ = chant()
+                g = make_game([FIST, (pred - 0.35, shown, 0.9)], items)
+                g.hand.estimated_move_time_s = RealHand().estimated_move_time_s
+                play(g)
+                r = g.log.rounds[0]
+                self.assertEqual(r.decision.move, thrown)
+                move_s = RealHand().estimated_move_time_s(thrown)
+                self.assertAlmostEqual(r.throw_sent, pred - move_s, delta=0.006)
+                self.assertAlmostEqual(r.est_finish, pred, delta=0.05)
 
     def test_late_thrower_is_committed_at_the_deadline(self):
         items, pred, _ = chant()
@@ -232,8 +248,31 @@ class IdlePose(unittest.TestCase):
         g = make_game([FIST, (pred + 0.03, "paper", 0.9)], items, idle_pose="rest")
         play(g)
         self.assertEqual(hand_commands(g),
-                         ["start", "ready_pose", "pump", "pump", "throw(scissors)", "reset",
-                          "safe_stop", "release"])
+                         ["start", "ready_pose", "pump", "pump(hold_down)", "throw(scissors)",
+                          "reset", "safe_stop", "release"])
+
+
+class HoldDown(unittest.TestCase):
+    """Beat 3's pump stays down, so the throw is the upward swing."""
+
+    def test_beats_1_and_2_go_down_and_up_beat_3_stays_down_until_the_throw(self):
+        items, pred, _ = chant()
+        g = make_game([FIST, (pred + 0.03, "paper", 0.9)], items)
+        play(g)
+        commands = hand_commands(g)
+        self.assertEqual([c for c in commands if c.startswith("pump")],
+                         ["pump", "pump", "pump(hold_down)"])
+        self.assertEqual(commands[commands.index("pump(hold_down)") + 1], "throw(scissors)")
+        self.assertAlmostEqual(first_time(g, "pump(hold_down)"), 2.0 + 0.09)  # as beat 3 is heard
+
+    def test_an_aborted_round_lifts_the_elbow(self):
+        items, pred, _ = chant(fourth=None)
+        items.append((pred + 0.19, ("beat", pred + 0.10, 1, None)))  # the chant starts again
+        g = make_game([FIST], items)
+        play(g)
+        commands = hand_commands(g)
+        self.assertEqual(g.log.rounds[0].outcome, "chant_restarted")  # no throw came
+        self.assertEqual(commands[commands.index("pump(hold_down)") + 1], "ready_pose")  # up
 
 
 if __name__ == "__main__":

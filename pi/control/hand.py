@@ -36,12 +36,16 @@ class Hand(ABC):
         """Go to READY. Returns at once."""
 
     @abstractmethod
-    def pump(self):
-        """One elbow pump in time with a beat: down and back up to READY. Returns at once."""
+    def pump(self, hold_down=False):
+        """One elbow pump in time with a beat: down and back up to READY. With
+        hold_down (beat 3, the pump just before SHOOT) down only: the elbow stays down
+        until the next command lifts it - the throw, or ready_pose() if the round ends
+        without one. Returns at once."""
 
     @abstractmethod
     def throw(self, gesture):
-        """Bring the elbow down while the fingers and wrist form gesture, from READY.
+        """Swing the elbow up - from beat 3's held-down pump - while the fingers and
+        wrist form gesture.
 
         gesture is one of GESTURES; anything else raises ValueError. Returns at once.
         """
@@ -58,7 +62,8 @@ class Hand(ABC):
 
     @abstractmethod
     def estimated_move_time_s(self, gesture):
-        """Seconds from throw(gesture) until the gesture is fully formed, from READY.
+        """Seconds from throw(gesture) until the gesture is fully formed and the elbow
+        up, starting from beat 3's held-down pump (fist, elbow down).
 
         The game plans the throw with this, so measure it. Pure: no hardware access.
         Raises ValueError for anything not in GESTURES.

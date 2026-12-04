@@ -168,7 +168,7 @@ def min_round_gap_s(hand):
     """How long RESULT can last after SHOOT: a throw finishes at most deadline_ms + the
     slowest move after SHOOT, and the result is held result_hold_ms after that."""
     if hand == "real":
-        from control.real_hand import MOVE_TIME_S as move_s
+        from control.real_hand import THROW_TIME_S as move_s
     else:
         move_s = CONFIG.fake_move_s
     return (CONFIG.deadline_ms + CONFIG.result_hold_ms) / 1000 + max(move_s.values())
