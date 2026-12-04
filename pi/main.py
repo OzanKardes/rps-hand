@@ -6,6 +6,7 @@ Run from the repo root with the venv active:
     python pi/main.py --vision-mode keyboard           # live mic; press r/p/s around SHOOT
     python pi/main.py --vision real --hand real        # on the Pi, once the real parts exist
     python pi/main.py --vision real --beats metronome --show   # with the camera window (q stops)
+    python pi/main.py --vision real --beats metronome --stream # the same, in a laptop browser
     python pi/main.py --vision real --play-test --person p01
         # score the camera: after each round, type what you threw (control/play_test.py)
     python pi/main.py --vision real --glove live --glove-pid p01
@@ -92,13 +93,20 @@ def parse_args():
                          "round (control/cue.py). Default: on with --beats metronome, else off")
     ap.add_argument("--quiet", action="store_true",
                     help="hide the log lines, so only the cue, the results and errors show")
+    ap.add_argument("--stream", action="store_true",
+                    help="--vision real: serve what --show draws at http://<pi>:8000 for a "
+                         "browser (vision/stream.py), instead of a window; no screen needed")
     ap.add_argument("--show", action="store_true",
                     help="--vision real: a camera window with the model's reading, the cue and "
                          "the last result (vision/display.py); q in it stops the game. Needs a "
                          "screen: the Pi's desktop, or DISPLAY=:0 over SSH")
     args = ap.parse_args()
-    if args.show and args.vision != "real":
-        ap.error("--show shows the camera, so it needs --vision real")
+    if (args.show or args.stream) and args.vision != "real":
+        ap.error(f"--{'show' if args.show else 'stream'} shows the camera, so it needs "
+                 "--vision real")
+    if args.show and args.stream:
+        ap.error("--show and --stream are two ways to see the same picture: choose one "
+                 "(--stream needs no screen)")
     if args.show:
         from vision.display import has_screen
         if not has_screen():
@@ -261,7 +269,7 @@ def main():
     beats = make_beats(args, imu, clock, lambda message: log.say(beat_source, message))
     policy = make_policy(config, random.Random(config.seed))
     cue = None  # the window shows the cue even when it isn't printed (--cue off)
-    if args.cue == "on" or args.show:
+    if args.cue == "on" or args.show or args.stream:
         cue = Cue(clock=clock) if args.cue == "on" else Cue(out=None, clock=clock)
     game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source,
                 judge=args.judge, cue=cue)
@@ -279,11 +287,22 @@ def main():
                      f"policy {config.policy}")
     log.say("START", f"timing log: {csv_path}")
     window = None
-    if args.show:
-        from vision.display import CameraWindow, Display
-        window = CameraWindow(Display(), vision, clock, cue,
+    if args.show or args.stream:
+        from vision.display import CameraWindow, Display, StreamDisplay
+        display = Display()
+        if args.stream:
+            from vision.stream import Stream
+            try:
+                stream = Stream().start()
+            except OSError as e:
+                sys.exit(f"--stream: {e}")
+            display = StreamDisplay(stream, display)
+            print(f"The game is at {stream.url()} (or the Pi's IP address, port {stream.port})",
+                  flush=True)  # printed even with --quiet
+        window = CameraWindow(display, vision, clock, cue,
                               rounds=beats if args.beats == "metronome" else None,
-                              say=lambda message: log.say("WINDOW", message))
+                              say=lambda message: log.say("STREAM" if args.stream else "WINDOW",
+                                                          message))
     play_test = None
     if args.play_test:
         from control.play_test import PlayTest

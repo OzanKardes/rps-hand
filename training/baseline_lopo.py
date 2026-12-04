@@ -4,7 +4,10 @@ on a person the model has never seen? Leave-one-person-out (LOPO) evaluation.
 Laptop only: nothing here goes to the Pi. Run from the repo root with the
 Anaconda Python (it has numpy, scikit-image, scikit-learn and matplotlib; see
 training/requirements.txt):
-    python training/baseline_lopo.py
+    python training/baseline_lopo.py              # everyone, if they are all one kind
+    python training/baseline_lopo.py --prefix g   # the glove clips (g01, g02, ...)
+    python training/baseline_lopo.py --persons p01,p02,p03,p05
+Bare-hand (p..) and glove (g..) clips are never mixed unless asked (people.py).
 
 Everything below was fixed before any result was seen:
   1. Each data/raw/<person>/<label>_<n>.npz is one recorded round. It is lined up
@@ -33,6 +36,7 @@ printout), predictions.csv (every clip's answer), accuracy_over_time.csv, and
 accuracy_over_time_<window>.png for each window.
 """
 
+import argparse
 import csv
 import sys
 import time
@@ -54,6 +58,7 @@ try:
 except ImportError as e:
     sys.exit(f"{e}. Run this with the Anaconda Python, or: pip install -r training/requirements.txt")
 
+import people
 from label_corrections import CORRECTIONS, clip_label, load_corrections
 
 REPO = Path(__file__).resolve().parent.parent
@@ -106,15 +111,16 @@ def hog_frames(small_frames):
     return np.stack([hog_features(f) for f in small_frames]).astype(np.float32)
 
 
-def load_clips(raw=RAW, corrections=None, times=TIMES, features=hog_frames):
-    """Every clip in data/raw, with data/label_corrections.csv applied (unless
-    `corrections` is given). Returns (clips, X): clips is a list of (person, label,
-    index, file name); X[clip] is `features` of the clip's frames nearest SHOOT +
-    `times`, each averaged down to 120x160. By default X[clip, time] is the HOG
-    vector at TIMES[time]."""
+def load_clips(raw=RAW, corrections=None, times=TIMES, features=hog_frames, persons=None):
+    """The clips of persons in data/raw (default: everyone, if they are all one kind;
+    see people.choose), with data/label_corrections.csv applied (unless `corrections`
+    is given). Returns (clips, X): clips is a list of (person, label, index, file
+    name); X[clip] is `features` of the clip's frames nearest SHOOT + `times`, each
+    averaged down to 120x160. By default X[clip, time] is the HOG vector at TIMES[time]."""
     corrections = load_corrections() if corrections is None else corrections
+    persons = people.choose(raw) if persons is None else persons
     clips, X = [], []
-    for path in sorted(raw.glob("p*/*.npz")):
+    for path in sorted(path for person in persons for path in (raw / person).glob("*.npz")):
         label, index = clip_label(path, corrections), path.stem.rsplit("_", 1)[1]
         if label not in LABELS:
             continue
@@ -294,11 +300,21 @@ def python_line():
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    people.add_arguments(ap)
+    args = ap.parse_args()
+    try:
+        chosen = people.choose(RAW, args.persons, args.prefix)
+    except ValueError as e:
+        ap.error(str(e))
     started = time.time()
     out_dir = RESULTS / f"vision_baseline_{datetime.now():%Y%m%d-%H%M%S}"
-    print(f"Loading {RAW} and computing HOG features...")
+    print(f"Loading {RAW} ({', '.join(chosen)}) and computing HOG features...")
     corrections = load_corrections()
-    clips, X = load_clips(corrections=corrections)
+    clips, X = load_clips(corrections=corrections, persons=chosen)
+    loaded = people.table([(c[0], c[1]) for c in clips], LABELS)
+    print("Clips loaded, per person and label:\n" + "\n".join(loaded))
     persons = np.array([c[0] for c in clips])
     y = np.array([LABELS.index(c[1]) for c in clips])
     loaded = time.time()
@@ -315,7 +331,7 @@ def main():
     lines = ["=" * 78,
              "VISION BASELINE: HOG + logistic regression, leave one person out",
              f"Run {datetime.now():%Y-%m-%d %H:%M} with {python_line()}",
-             f"Data: {len(clips)} clips ({counts}); {per_class}",
+             f"Data: {len(clips)} clips ({counts}); {per_class}", *loaded,
              f"Label corrections ({CORRECTIONS.relative_to(REPO)}): "
              + (", ".join(f"{f} -> {new}" for f, new in corrections.items()) or "none"),
              f"Each clip: one frame every 20 ms from SHOOT {TIMES[0]:+.1f} s to {TIMES[-1]:+.1f} s; "

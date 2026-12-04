@@ -19,7 +19,12 @@ Files:
   also `HogModel`, which reads the model file (and `save_model()`, which writes it)
 - `display.py` – the camera window (`main.py --show`, `tools/camera_view.py`):
   `Display` draws a frame with the overlay, `CameraWindow` shows it from a loop
-  at most every 33 ms; see [The camera window](#the-camera-window)
+  at most every 33 ms, `StreamDisplay` serves it to a browser instead; see
+  [The camera window](#the-camera-window)
+- `stream.py` – `Stream`: a small MJPEG server (standard library `http.server`
+  + OpenCV JPEG) serving the newest image at `http://<pi>:8000`. `put()` only
+  swaps a reference, so it never slows the caller; each viewer gets the newest
+  image at most 25 times a second, and the ones in between are dropped for it
 - `model_hog_lr.npz` – the trained model, from `training/train_final.py` on the
   laptop. Not in git (`*.npz`): copy it here on the Pi
 - `scripts/demo_190512.csv` – the scripted human for
@@ -112,11 +117,18 @@ stops the game as Ctrl+C does, and on stop it prints how long a `show()` took
 on average. A test with a fake window checks that the game makes the same moves
 at the same times with or without it.
 
+`--stream` serves the same picture to a browser at `http://<pi>:8000` instead
+(no screen needed, so it works over SSH): the game loop only hands the stream a
+function that draws it, and the drawing and JPEG encoding happen in the
+stream's thread when a browser wants a frame. A test checks that the game makes
+the same moves at the same times with it.
+
 To frame the scene without the game:
 
     python tools/camera_view.py                     # camera + model; q stops
     python tools/camera_view.py --no-model          # the camera only, no model file needed
     python tools/camera_view.py --snapshot out.png  # one frame with the overlay, for SSH
+    python tools/camera_view.py --stream            # the live view in a browser, for SSH
 
 ## Test capture
 

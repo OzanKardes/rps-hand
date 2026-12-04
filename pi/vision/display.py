@@ -9,6 +9,10 @@ known (the metronome), a thin bar along the bottom that fills up until it
 starts. draw() makes the image (tools/camera_view.py
 --snapshot saves it, no screen needed); show() puts it in the window.
 
+StreamDisplay serves the same picture to a browser (vision/stream.py) instead of
+a window: no screen needed, and show() only hands the stream a function that
+draws it, so drawing and JPEG encoding happen in the stream's thread.
+
 CameraWindow calls Display.show() from a loop - the game's, in the main thread -
 at most every 33 ms of the loop's clock, so it never waits beyond show()'s
 cv2.waitKey(1). update() returns True once q is pressed in the window; close()
@@ -58,6 +62,8 @@ def fit(s, scale, thick, width):
 class Display:
     """One OpenCV window named name."""
 
+    takes_keys = True  # q in the window stops the loop
+
     def __init__(self, name=NAME):
         if cv2 is None:
             raise ImportError("the camera window needs OpenCV (on the Pi: "
@@ -85,7 +91,8 @@ class Display:
                 cv2.rectangle(image, (x, y + 3), (x + 150, y + 17), GREY, 1)  # 0 to 1
                 cv2.rectangle(image, (x, y + 3), (x + round(150 * p), y + 17), BAR, -1)
                 text(image, f"{p:.2f}", (x + 160, y + 15), 0.55, 1)
-        rates = [f"{name} {value:.0f} fps" for name, value in zip(("camera", "model"), fps) if value]
+        rates = [f"{name} {value:.0f} fps"
+                 for name, value in zip(("camera", "model"), fps) if value]
         for i, rate in enumerate(rates):  # top right, one per line
             _, tw, _ = fit(rate, 0.55, 1, w)
             text(image, rate, (w - 16 - tw, 26 + 22 * i), 0.55, 1)
@@ -119,6 +126,24 @@ class Display:
             self.opened = False
 
 
+class StreamDisplay:
+    """Display's picture, served by stream (a vision.stream.Stream) instead of shown in
+    a window. show() never waits: the picture is drawn in the stream's thread when a
+    browser wants a frame. There is no key to press (stop with Ctrl+C)."""
+
+    takes_keys = False
+
+    def __init__(self, stream, display=None):
+        self.stream, self.display = stream, display or Display()
+
+    def show(self, frame, prediction=None, cue=None, result=None, fps=(None, None), wait=None):
+        self.stream.put(lambda: self.display.draw(frame, prediction, cue, result, fps, wait))
+        return None
+
+    def close(self):
+        self.stream.stop()
+
+
 class CameraWindow:
     """Shows the newest frame of vision (RealVision: latest_frame(), latest(),
     rates()) in display, with cue's word and result line (a control.cue.Cue, or
@@ -132,6 +157,11 @@ class CameraWindow:
         self.next_t = None  # when the next show() is due
         self.shows = 0      # show() calls
         self.show_s = 0.0   # time spent in them, in total
+
+    @property
+    def q_stops(self):
+        """Does q (in the window) stop the loop? Not for a stream."""
+        return getattr(self.display, "takes_keys", True)
 
     def update(self):
         """Show the newest frame if SHOW_EVERY_S has passed since the last show().

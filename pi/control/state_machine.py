@@ -335,7 +335,7 @@ def run(game, audio, hand, vision, log, after_round=None, window=None):
         if game.glove is not None:
             game.glove.start()
         audio.start()
-        stop = "Ctrl+C, or q in the camera window," if window else "Ctrl+C"
+        stop = "Ctrl+C, or q in the camera window," if window and window.q_stops else "Ctrl+C"
         log.say("READY", f"{READY.get(game.beat_source, 'play')} ({stop} to stop)")
         while not (audio_ended and game.round is None):
             event = audio.get(timeout=game.wait_s())

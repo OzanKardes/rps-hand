@@ -13,6 +13,13 @@ SHOOT, so the last count-in beat can fall inside the recording.
 
 Run on the Pi desktop from the repo root, with the pi/ venv active:
     python tools/record_pi.py --person p01 --reps 30
+
+Or over SSH with no monitor:
+    python tools/record_pi.py --person g01 --headless
+--headless opens no window: the cues are big lines in the terminal with a bell,
+at the moments the window would show them; the live picture with the cue on it is
+served at http://<pi>:8000 (pi/vision/stream.py) for a browser; and each clip
+ends with a one-line summary and a typed keep/redo. What is saved is the same.
 """
 
 import argparse
@@ -30,7 +37,10 @@ import numpy as np
 # Make pi/ importable so we reuse the deployment camera and audio code.
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "pi"))
+from control.cue import big  # noqa: E402
 from vision.capture import Camera, DEFAULT_CONTROLS, get_controls  # noqa: E402
+from vision.display import has_screen  # noqa: E402
+from vision.stream import Stream  # noqa: E402
 
 LABELS = ["rock", "paper", "scissors", "idle"]
 CUES = ["ROCK", "PAPER", "SCISSORS", "SHOOT"]
@@ -65,6 +75,9 @@ def parse_args():
                    help="camera exposure")
     p.add_argument("--out", default=str(REPO / "data" / "raw"), help="output root folder")
     p.add_argument("--no-audio", action="store_true", help="don't use the mic trigger")
+    p.add_argument("--headless", action="store_true",
+                   help="no window (for SSH): cues in the terminal, the camera at "
+                        "http://<pi>:8000, keep/redo typed in")
     return p.parse_args()
 
 
@@ -102,10 +115,16 @@ def drain(trig):
 
 
 def show(frame, text="", lines=(), wait_ms=1):
-    """Show the mirrored preview at 2x with a big word at the top and info lines at the bottom.
+    """Show the preview (draw_view) in the window. Returns the key pressed."""
+    cv2.imshow(WINDOW, draw_view(frame, text, lines))
+    return cv2.waitKey(wait_ms) & 0xFF
 
-    lines is a list of (text, colour), drawn bottom-up. Returns the key pressed.
-    Only the preview is mirrored - saved frames are not.
+
+def draw_view(frame, text="", lines=()):
+    """The mirrored preview at 2x with a big word at the top and info lines at the bottom.
+
+    lines is a list of (text, colour), drawn bottom-up. Only the preview is
+    mirrored - saved frames are not.
     """
     view = cv2.resize(cv2.flip(frame, 1), None, fx=2, fy=2, interpolation=cv2.INTER_NEAREST)
     if text:
@@ -120,23 +139,81 @@ def show(frame, text="", lines=(), wait_ms=1):
         origin = (15, view.shape[0] - 20 - 30 * i)
         cv2.putText(view, line, origin, FONT, 0.7, BLACK, 5)
         cv2.putText(view, line, origin, FONT, 0.7, colour, 2)
-    cv2.imshow(WINDOW, view)
-    return cv2.waitKey(wait_ms) & 0xFF
+    return view
 
 
-def show_prompt(cam, label):
+class WindowScreen:
+    """The OpenCV window: the preview with the cue word, and the slow replay to review."""
+
+    def prompt(self, label):
+        pass  # the window shows "DO: <LABEL>" through show()
+
+    def cue(self, word):
+        pass  # the window shows each word through show()
+
+    def show(self, frame, text="", lines=(), wait_ms=1):
+        return show(frame, text, lines, wait_ms)
+
+    def review(self, clip, label):
+        return review(clip, label)
+
+    def close(self):
+        cv2.destroyAllWindows()
+
+
+class HeadlessScreen:
+    """No window (--headless): each cue word as a big terminal line with the bell, the
+    preview served by stream (vision/stream.py), and keep/redo typed in after a
+    one-line summary. show() never waits while recording (its wait_ms is 1)."""
+
+    def __init__(self, stream, out=None, ask=input, sleep=time.sleep):
+        self.stream, self.ask, self.sleep = stream, ask, sleep
+        self.out = out or (lambda line: print(line, flush=True))  # shown at once
+
+    def prompt(self, label):
+        self.out("NEXT: keep your hand still and neutral (idle)" if label == "idle"
+                 else f"NEXT: show {label.upper()}")
+
+    def cue(self, word):
+        self.out(big(word))
+
+    def show(self, frame, text="", lines=(), wait_ms=1):
+        self.stream.put(lambda: draw_view(frame, text, lines))  # drawn in the stream's thread
+        if wait_ms > 1:
+            self.sleep(wait_ms / 1000)  # pace the prompt's loop, as waitKey does
+        return 255  # no key
+
+    def review(self, clip, label):
+        """One line - frames, fps, dropped frames, any warning - then k, r or q."""
+        found = "".join(f"  WARNING: {w}" for w in clip_warnings(clip))
+        self.out(f"{label}: {len(clip['frames'])} frames, {clip['fps']:.0f} fps, "
+                 f"{clip['dropped']} dropped{found}")
+        while True:
+            try:
+                answer = self.ask("keep or redo? (k/r, q to quit): ").strip().lower()
+            except EOFError:
+                return "quit"
+            if answer in ("k", "r", "q"):
+                return {"k": "keep", "r": "redo", "q": "quit"}[answer]
+
+    def close(self):
+        self.stream.stop()
+
+
+def show_prompt(cam, label, screen, clock=time.monotonic):
     """Show "DO: <LABEL>" for DO_SECONDS, before the count-in; return when it first appeared."""
     lines = [("keep hand still and neutral", WHITE)] if label == "idle" else []
+    screen.prompt(label)
     prompt_time = None
-    end = time.monotonic() + DO_SECONDS
-    while time.monotonic() < end:
-        show(cam.read()[0], f"DO: {label.upper()}", lines, wait_ms=30)
+    end = clock() + DO_SECONDS
+    while clock() < end:
+        screen.show(cam.read()[0], f"DO: {label.upper()}", lines, wait_ms=30)
         if prompt_time is None:
-            prompt_time = time.monotonic()
+            prompt_time = clock()
     return prompt_time
 
 
-def record_round(cam, bpm, label):
+def record_round(cam, bpm, label, screen, clock=time.monotonic):
     """Run the count-in and metronome; keep all frames from LEAD_IN before ROCK to TAIL after SHOOT.
 
     The camera thread keeps only the latest frame, so if this loop is ever too
@@ -144,7 +221,7 @@ def record_round(cam, bpm, label):
     """
     beat = 60.0 / bpm
     steps = COUNT_IN + CUES  # the big word on each beat
-    count_start = time.monotonic()
+    count_start = clock()
     step_due = [count_start + i * beat for i in range(len(steps))]  # planned times
     start = step_due[len(COUNT_IN)] - LEAD_IN  # ROCK's planned time minus LEAD_IN
     end = step_due[-1] + TAIL
@@ -162,11 +239,13 @@ def record_round(cam, bpm, label):
             ids.append(last_id)
 
         # Redraw immediately when a new step is due, otherwise only at ~20 Hz.
-        now = time.monotonic()
+        now = clock()
         steps_due = sum(now >= due for due in step_due)
         if steps_due > steps_drawn or now >= next_draw:
-            show(frame, steps[steps_due - 1], corner)
-            shown = time.monotonic()  # just after the frame was handed to the screen
+            if steps_due > steps_drawn:
+                screen.cue(steps[steps_due - 1])  # --headless: the big line; the window: nothing
+            screen.show(frame, steps[steps_due - 1], corner)
+            shown = clock()  # just after the frame was handed to the screen (or the terminal)
             while len(cue_times) < steps_due - len(COUNT_IN):  # count-in beats aren't cues
                 cue_times.append(shown)
             steps_drawn = steps_due
@@ -213,17 +292,24 @@ def replay_index(stamps, first, mark, elapsed):
     return int(np.searchsorted(stamps, stamps[first] + elapsed * REPLAY_SPEED, side="right")) - 1
 
 
+def clip_warnings(clip):
+    """What looks wrong with a clip, as short texts."""
+    found = []
+    if clip["brightness"] < MIN_BRIGHTNESS:
+        found.append(f"too dark (< {MIN_BRIGHTNESS})")
+    if clip["fps"] < MIN_FPS:
+        found.append(f"low fps (< {MIN_FPS})")
+    if len(clip["cue_times"]) < len(CUES):
+        found.append("SHOOT cue not shown - marker is its planned time")
+    return found
+
+
 def review(clip, label):
     """Loop a slow replay around SHOOT until K (keep), R (redo) or Q (quit); SPACE restarts it."""
     stats = (f"fps {clip['fps']:.0f}  brightness {clip['brightness']:.0f}  "
              f"dropped {clip['dropped']}  audio onsets {len(clip['audio_onsets'])}")
     lines = [("K keep   R redo   SPACE replay   Q quit", WHITE), (stats, WHITE)]
-    if clip["brightness"] < MIN_BRIGHTNESS:
-        lines.append((f"WARNING: too dark (< {MIN_BRIGHTNESS})", RED))
-    if clip["fps"] < MIN_FPS:
-        lines.append((f"WARNING: low fps (< {MIN_FPS})", RED))
-    if len(clip["cue_times"]) < len(CUES):
-        lines.append(("WARNING: SHOOT cue not shown - marker is its planned time", RED))
+    lines += [(f"WARNING: {w}", RED) for w in clip_warnings(clip)]
     for line, _ in lines[1:]:
         print("  " + line)
 
@@ -298,6 +384,10 @@ def save_clip(folder, args, label, clip, prompt_time, controls):
 def main():
     """Consent, open camera (and mic), then run all rounds."""
     args = parse_args()
+    if not args.headless and not has_screen():
+        sys.exit("No screen here (no DISPLAY or WAYLAND_DISPLAY), so no window: add --headless "
+                 "(cues in this terminal, the camera at http://<pi>:8000), or run it on the "
+                 "Pi's desktop.")
     confirm_consent(args.person)
     folder = Path(args.out) / args.person
     folder.mkdir(parents=True, exist_ok=True)
@@ -314,6 +404,15 @@ def main():
         print(f"Camera controls: {controls}")
         print(f"Applied gain={controls['gain']} exposure={controls['exposure']}")
 
+        if args.headless:
+            try:
+                screen = HeadlessScreen(Stream().start())
+            except OSError as e:
+                sys.exit(str(e))
+            print(f"The camera, with the cues on it: {screen.stream.url()} "
+                  "(or the Pi's IP address, port 8000)")
+        else:
+            screen = WindowScreen()
         trig = start_audio(not args.no_audio)
         rounds = LABELS * args.reps
         random.shuffle(rounds)
@@ -321,12 +420,12 @@ def main():
         try:
             while done < len(rounds):
                 label = rounds[done]
-                prompt_time = show_prompt(cam, label)
+                prompt_time = show_prompt(cam, label, screen)
                 drain(trig)  # forget any onsets from before this clip
-                clip = record_round(cam, args.bpm, label)
+                clip = record_round(cam, args.bpm, label, screen)
                 clip["audio_onsets"] = [t for t in drain(trig)
                                         if clip["start"] <= t <= clip["end"]]
-                choice = review(clip, label)
+                choice = screen.review(clip, label)
                 if choice == "quit":
                     break
                 if choice == "keep":  # the only place a clip is written to disk
@@ -338,7 +437,7 @@ def main():
         finally:
             if trig is not None:
                 trig.stop()
-            cv2.destroyAllWindows()
+            screen.close()
             print(f"Takes redone for {args.person}: {redone}")
 
 

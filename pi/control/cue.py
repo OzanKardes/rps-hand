@@ -28,6 +28,11 @@ def show(line):
     print(line, flush=True)  # flushed, so it shows now even when the output is piped
 
 
+def big(word):
+    """word as a big cue line, with the bell: "==  R O C K  ==" (WIDTH wide) + \\a."""
+    return f"  {' '.join(word)}  ".center(WIDTH, "=") + "\a"
+
+
 class Cue:
     def __init__(self, out=show, clock=None):
         self.out, self.clock = out, clock or Clock()
@@ -66,7 +71,7 @@ class Cue:
     def _big(self, word, until=None):
         self.word = word
         self.word_until = self.clock.now() + CUE_HOLD_S if until is None else until
-        self._print(f"  {' '.join(word)}  ".center(WIDTH, "=") + "\a")
+        self._print(big(word))
 
     def _result(self, line):
         if self.word != "READY":  # a late result doesn't end the next round's READY

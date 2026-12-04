@@ -16,9 +16,16 @@ Files:
   and over time. Method in its docstring; results go to `results/vision_v2_<date>/`
   (`summary.md`, CSVs, PNGs)
 - `test_vision_v2_lopo.py` – checks for it on made-up data
+- `people.py` – which people's clips the two scripts below load: `--persons
+  g01,g03` (a comma list) or `--prefix g` (everyone whose ID starts with g).
+  The glove clips are people g01, g02, …, the old bare-hand ones p01–p05, and
+  the two kinds are never mixed unless asked: with neither option, everyone is
+  loaded only if they are all one kind, otherwise the script stops and asks.
+  Both scripts print which people were loaded and how many clips of each label
+- `test_people.py` – checks for it, and for both loaders' choice of people
 - `train_final.py` – trains the model the Pi runs: the baseline's recipe
   (HOG + standardise + logistic regression, C = 1, rock / paper / scissors /
-  none) on every clip in `data/raw/`, or `--persons p01 p03`, using the frames
+  none) on the clips in `data/raw/` of `--prefix g` or `--persons g01,g03`, using the frames
   in `--window` (default SHOOT +0.2 to +0.7 s) and the features from
   `pi/vision/features.py`. Prints the training frames per class and writes
   `pi/vision/model_hog_lr.npz` (gitignored: copy it to the Pi), then checks the
@@ -44,10 +51,10 @@ Files:
 Run from the repo root with the Anaconda Python (it has numpy, scikit-image,
 scikit-learn and matplotlib; the repo's `.venv` doesn't):
 
-    python training/baseline_lopo.py
+    python training/baseline_lopo.py --prefix g        # the glove clips; --prefix p: bare hand
     python training/vision_v2_lopo.py
     python training/compare_baselines.py results/vision_baseline_<old> results/vision_baseline_<new>
-    python training/train_final.py
+    python training/train_final.py --prefix g
     python -m unittest discover -s training
 
 Planned files:

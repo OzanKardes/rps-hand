@@ -23,7 +23,7 @@ import main
 from control.metronome import Metronome
 from control.state_machine import run
 from tests.helpers import chant, make_game
-from vision.display import SHOW_EVERY_S, CameraWindow, Display, cv2
+from vision.display import SHOW_EVERY_S, CameraWindow, Display, StreamDisplay, cv2
 from vision.gesture import GesturePrediction
 
 SCRIPT = [(0.9, "rock", 0.95), (2.53, "paper", 0.9)]  # pumps a fist, shows paper after SHOOT
@@ -64,12 +64,35 @@ class FakeDisplay:
         self.closed = True
 
 
-def play(show, q_at=None):
-    """One chant round through run(), with the window (show=True) or without."""
+class FakeStream:
+    """Stands in for vision.stream.Stream: keeps what it is handed, draws nothing."""
+
+    def __init__(self, clock):
+        self.clock, self.put_at, self.stopped = clock, [], False
+
+    def put(self, item):
+        self.put_at.append(self.clock.now())
+
+    def stop(self):
+        self.stopped = True
+
+
+class NoDrawing:
+    """A Display that must not be drawn with in the game loop."""
+
+    def draw(self, *args):
+        raise AssertionError("the game loop drew the picture; only the stream should")
+
+
+def play(show, q_at=None, stream=False):
+    """One chant round through run(): with the window (show=True), the stream
+    (stream=True), or neither."""
     g = make_game(SCRIPT, chant()[0], cue=True)
     g.window = None
-    if show:
-        g.window = CameraWindow(FakeDisplay(g.clock, q_at), Framed(g.vision), g.clock, g.game.cue,
+    if show or stream:
+        display = (StreamDisplay(FakeStream(g.clock), NoDrawing()) if stream
+                   else FakeDisplay(g.clock, q_at))
+        g.window = CameraWindow(display, Framed(g.vision), g.clock, g.game.cue,
                                 say=lambda message: g.log.say("WINDOW", message))
     run(g.game, g.audio, g.hand, g.vision, g.log, window=g.window)
     return g
@@ -118,6 +141,23 @@ class InTheGame(unittest.TestCase):
         self.assertIn(" ms per show() on average", g.lines[-1])
 
 
+class Streamed(unittest.TestCase):
+    def test_streaming_changes_nothing_in_the_game(self):
+        plain, streamed = play(show=False), play(show=False, stream=True)
+        stream = streamed.window.display.stream
+        self.assertGreater(len(stream.put_at), 50)  # handed a picture to draw...
+        self.assertGreaterEqual(min(b - a for a, b in zip(stream.put_at, stream.put_at[1:])),
+                                SHOW_EVERY_S - 1e-9)  # ...at most every 33 ms
+        self.assertEqual(streamed.hand.history, plain.hand.history)  # same moves, same times
+        self.assertEqual(streamed.game.transitions, plain.game.transitions)
+        self.assertTrue(stream.stopped)  # stopped with the game
+
+    def test_no_q_to_press(self):
+        g = play(show=False, stream=True)
+        ready = next(line for line in g.lines if "] READY " in line)
+        self.assertIn("(Ctrl+C to stop)", ready)
+
+
 class WithTheMetronome(unittest.TestCase):
     def test_ready_and_a_bar_that_fills_until_the_next_round(self):
         # READY at 0 and 4.5 s, beat 1 at 1.0 and 5.5 s, SHOOT at 2.5 s
@@ -159,6 +199,13 @@ class ShowFlag(unittest.TestCase):
     def test_refused_without_a_screen(self):
         with self.assertRaisesRegex(SystemExit, "DISPLAY=:0"):
             self.parse("--vision", "real", "--show")  # no DISPLAY, no WAYLAND_DISPLAY
+
+    def test_stream_needs_no_screen_but_the_real_camera(self):
+        self.assertTrue(self.parse("--vision", "real", "--stream").stream)  # no DISPLAY here
+        with self.assertRaisesRegex(SystemExit, "needs --vision real"):
+            self.parse("--stream")
+        with self.assertRaisesRegex(SystemExit, "choose one"):
+            self.parse("--vision", "real", "--stream", "--show", env={"DISPLAY": ":0"})
 
     def test_with_a_screen(self):
         for env in ({"DISPLAY": ":0"}, {"WAYLAND_DISPLAY": "wayland-0"}):

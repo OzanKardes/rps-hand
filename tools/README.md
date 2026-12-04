@@ -5,13 +5,16 @@ Helper scripts used during data collection and testing.
 Files:
 - `record_pi.py` – **the dataset recorder**. Runs on the Pi with the PS3 Eye
   (via `pi/vision/capture.Camera`) and an on-screen ROCK / PAPER / SCISSORS /
-  SHOOT metronome; optional mic onsets via `pi/audio/trigger.Trigger`
+  SHOOT metronome; optional mic onsets via `pi/audio/trigger.Trigger`;
+  `--headless` for SSH with no monitor (below)
 - `record.py` – laptop-webcam prototype of the recorder (not for the real dataset)
 - `camera_view.py` – the camera window without the game, for framing the
   scene (on the Pi's screen, or `DISPLAY=:0`): the model's reading, its bars
   and the fps on the live picture; `--no-model` shows the camera only (no
-  model file needed); `--snapshot out.png` saves one frame with the overlay and
-  exits, so it works over plain SSH
+  model file needed); `--stream` serves the same live view at
+  `http://<pi>:8000` for a laptop browser instead of a window; `--snapshot
+  out.png` saves one frame with the overlay and exits. `--stream` and
+  `--snapshot` work over plain SSH
 - `vision_replay.py` – runs recorded clips through the camera model without a
   camera: the same features and `pi/vision/model_hog_lr.npz` as `RealVision`.
   Every 20 ms from SHOOT −0.5 s to +0.9 s it prints the predicted label, its
@@ -48,6 +51,22 @@ pi/ venv active:
     python tools/record_pi.py --person p01                # 30 clips per label, 120 bpm
     python tools/record_pi.py --person p01 --reps 10 --bpm 100 --no-audio
     python tools/record_pi.py --person p01 --gain 30 --exposure 40   # defaults: 20, 30
+
+Over SSH with no monitor (the glove clips are people g01, g02, ...):
+
+    python tools/record_pi.py --person g01 --headless
+
+`--headless` opens no window. Before each clip it prints `NEXT: show PAPER`;
+every beat word (GET READY 3, 2, 1, ROCK, PAPER, SCISSORS, SHOOT) is printed as
+a big line with the terminal bell at the moment the window would show it, and
+`cue_times` are taken at the same point as with the window. The live picture,
+with the word on it, is served at `http://<pi>:8000` for a browser on the laptop
+(`pi/vision/stream.py`; the drawing and JPEG encoding run in the stream's
+thread, so the recording never waits for it). Instead of the replay, each take
+ends with one line (frames, fps, dropped frames, any warning) and a typed `k`
+keep / `r` redo (`q` quits). The files saved are the same as with the window (a
+test checks it). Without a screen and without `--headless` it stops with a
+one-line hint instead of crashing in Qt.
 
 Each round: `DO: <LABEL>` for 2 s → `GET READY` 3, 2, 1 → ROCK, PAPER, SCISSORS,
 SHOOT, all on successive beats (pump your fist, throw on SHOOT; for idle keep

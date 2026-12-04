@@ -1,9 +1,11 @@
 """Train the camera model the Pi runs, on the recorded clips, and export it.
 
 Laptop only (scikit-learn). Run from the repo root with the Anaconda Python:
-    python training/train_final.py                      # every clip in data/raw
-    python training/train_final.py --persons p01 p03    # only these people's clips
+    python training/train_final.py --prefix g           # the glove clips (g01, g02, ...)
+    python training/train_final.py --persons g01,g03    # only these people's clips
     python training/train_final.py --window 0.4 0.9     # other frames after SHOOT
+Bare-hand (p..) and glove (g..) clips are never mixed unless asked (people.py):
+with neither --prefix nor --persons it takes everyone only if they are one kind.
 
 The recipe baseline_lopo.py scored leave-one-person-out, trained on everyone, so
 its scores are the estimate for a new person:
@@ -35,6 +37,7 @@ try:
 except ImportError as e:
     sys.exit(f"{e}. Run this with the Anaconda Python, or: pip install -r training/requirements.txt")
 
+import people
 from label_corrections import clip_label, load_corrections
 
 REPO = Path(__file__).resolve().parent.parent
@@ -50,15 +53,17 @@ MAX_GAP_S = 0.01   # ...each within 10 ms of its step
 
 
 def load(window, persons=None, raw=RAW):
-    """The training frames: X (one HOG vector per row), y (the index in LABELS of
+    """The training frames of persons' clips (default: everyone, if they are all one
+    kind; see people.choose): X (one HOG vector per row), y (the index in LABELS of
     each row's label) and the clips used, as (person, label) pairs."""
     corrections = load_corrections()
+    persons = people.choose(raw) if persons is None else persons
     times = np.round(np.arange(window[0], window[1] + 1e-9, STEP_S), 3)
     X, y, used = [], [], []
-    for path in sorted(raw.glob("p*/*.npz")):
+    for path in sorted(path for person in persons for path in (raw / person).glob("*.npz")):
         person, label = path.parent.name, clip_label(path, corrections)
         label = "none" if label == "idle" else label
-        if (persons and person not in persons) or label not in LABELS:
+        if label not in LABELS:
             continue
         with np.load(path, allow_pickle=False) as z:
             stamps, cues = z["timestamps"], z["cue_times"]
@@ -106,8 +111,7 @@ def export_error(path, scaler, lr, X):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--persons", nargs="+", metavar="PID",
-                    help="train only on these people's clips, e.g. p01 p03 (default: all)")
+    people.add_arguments(ap)
     ap.add_argument("--window", nargs=2, type=float, default=[0.2, 0.7], metavar=("FROM", "TO"),
                     help="train on the frames this many s after SHOOT (default: 0.2 0.7)")
     ap.add_argument("--out", type=Path, default=MODEL_PATH,
@@ -118,22 +122,21 @@ def main():
         ap.error("--window FROM must be before TO")
     if args.out.suffix != ".npz":
         ap.error("--out must end in .npz")
-    known = sorted({path.parent.name for path in RAW.glob("p*/*.npz")})
-    unknown = sorted(set(args.persons or []) - set(known))
-    if unknown:
-        ap.error(f"no clips in {RAW} for {', '.join(unknown)} (there are: {', '.join(known)})")
+    try:
+        chosen = people.choose(RAW, args.persons, args.prefix)
+    except ValueError as e:
+        ap.error(str(e))
 
-    print(f"Loading {RAW.relative_to(REPO)} (window SHOOT +{window[0]:.2f} to +{window[1]:.2f} s)...")
-    X, y, used = load(window, args.persons)
+    print(f"Loading {RAW.relative_to(REPO)} ({', '.join(chosen)}; window SHOOT "
+          f"+{window[0]:.2f} to +{window[1]:.2f} s)...")
+    X, y, used = load(window, chosen)
     if not used:
         sys.exit("no clips to train on")
+    print("Clips loaded, per person and label:\n" + "\n".join(people.table(used, LABELS)))
     per_clip = len(y) // len(used)
-    print(f"Training frames per class ({per_clip} per clip):")
-    for i, label in enumerate(LABELS):
-        print(f"  {label:<9} {np.sum(y == i):>5}  ({sum(lab == label for _, lab in used)} clips)")
-    persons = sorted({person for person, _ in used})
-    print(f"  total     {len(y):>5}  ({len(used)} clips: "
-          + ", ".join(f"{p} {sum(q == p for q, _ in used)}" for p in persons) + ")")
+    print(f"Training frames per class ({per_clip} per clip): "
+          + ", ".join(f"{label} {np.sum(y == i)}" for i, label in enumerate(LABELS))
+          + f"; {len(y)} in all")
 
     print(f"Fitting standardise + logistic regression (C = {C:g}) on {X.shape[1]} features...")
     try:

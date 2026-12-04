@@ -4,9 +4,11 @@ Run on the Pi from the repo root, with the pi/ venv active:
     python tools/camera_view.py                     # camera + model: label, bars, fps; q stops
     python tools/camera_view.py --no-model          # the camera only: no model file needed
     python tools/camera_view.py --snapshot out.png  # one frame with the overlay, saved, then exit
+    python tools/camera_view.py --stream            # the live view at http://<pi>:8000 instead
 
 The window needs a screen: the Pi's desktop, or DISPLAY=:0 over SSH. --snapshot
-doesn't, so it works over plain SSH: copy the PNG to the laptop to look at it.
+and --stream don't, so they work over plain SSH: --stream serves the same live
+view to a browser on the laptop (pi/vision/stream.py); Ctrl+C stops it.
 """
 
 import argparse
@@ -17,8 +19,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "pi"))
 from clock import Clock  # noqa: E402
-from vision.display import CameraWindow, Display, has_screen  # noqa: E402
+from vision.display import CameraWindow, Display, StreamDisplay, has_screen  # noqa: E402
 from vision.real_vision import MODEL_PATH, RealVision  # noqa: E402
+from vision.stream import Stream  # noqa: E402
 
 FIRST_FRAMES_S = 1.0  # --snapshot: let the frames (and the fps) come this long first
 
@@ -42,15 +45,27 @@ def main():
                     help="the camera only, without the model (no model file needed)")
     ap.add_argument("--snapshot", type=Path, metavar="OUT.png",
                     help="save one frame with the overlay and exit (needs no screen)")
+    ap.add_argument("--stream", action="store_true",
+                    help="serve the live view at http://<pi>:8000 for a browser instead of a "
+                         "window (needs no screen)")
     args = ap.parse_args()
-    if args.snapshot is None and not has_screen():
+    if args.snapshot and args.stream:
+        ap.error("choose one of --snapshot and --stream")
+    if args.snapshot is None and not args.stream and not has_screen():
         ap.error("no screen here (no DISPLAY or WAYLAND_DISPLAY): run it on the Pi's desktop, "
-                 "over SSH with DISPLAY=:0, or save a frame with --snapshot out.png")
+                 "over SSH with DISPLAY=:0, or use --stream (a browser) or --snapshot out.png")
     try:
         vision = RealVision(model_path=None if args.no_model else MODEL_PATH)
     except (FileNotFoundError, ValueError) as e:
         sys.exit(f"{e}\n(to look without the model: --no-model)")
     display = Display()
+    if args.stream:
+        try:
+            stream = Stream().start()
+        except OSError as e:
+            sys.exit(str(e))
+        display = StreamDisplay(stream, display)
+        print(f"The camera is at {stream.url()} (or the Pi's IP address, port {stream.port})")
     try:
         vision.start()
     except RuntimeError as e:  # vision.capture.Camera: could not open the camera
@@ -61,7 +76,7 @@ def main():
             snapshot(vision, display, args.snapshot)
         else:
             window = CameraWindow(display, vision, Clock())
-            print("q in the window, or Ctrl+C, to stop")
+            print("q in the window, or Ctrl+C, to stop" if window.q_stops else "Ctrl+C to stop")
             while not window.update():
                 time.sleep(0.005)
     except KeyboardInterrupt:
