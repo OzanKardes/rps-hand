@@ -27,7 +27,7 @@ class Round:
     vision_fps: float | None = None     # the frame rate the policy measured, at the commit
     throw_sent: float | None = None     # when hand.throw() was called
     est_finish: float | None = None     # throw_sent + hand.estimated_move_time_s()
-    human_throw: str = ""               # what the camera saw when the result was judged
+    human_throw: str = ""               # what the judge (--judge) saw when the result was judged
     result: str = ""                    # win / draw / lose / unclear, against human_throw
     outcome: str = ""                   # the result, or why the round ended without one
     note: str = ""

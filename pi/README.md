@@ -15,7 +15,7 @@ Subfolders:
 Files:
 - `main.py` – starts vision, the beats (audio or IMU) and the hand and runs the
   game. Each part is picked with a flag (`--vision`, `--hand`, `--beats`,
-  `--audio`); see the root README
+  `--audio`, `--glove`, `--judge`); see the root README
 - `config.py` – every game setting in one place
 - `fusion.py` – combines the camera's probabilities with the glove's scores into
   the one reading the decision policy acts on (`--glove`)

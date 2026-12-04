@@ -14,7 +14,9 @@ from ARMED or THROWING straight back to IDLE. Every transition and every
 fallback is logged.
 
 With a glove (main.py --glove), each poll fuses vision.latest() with
-glove.latest() (fusion.py) and the policy acts on the fused reading instead.
+glove.latest() (fusion.py) and the policy acts on the fused reading instead;
+with --vision off the camera reading is always None, so the glove decides alone.
+The result is judged by the camera, the glove alone, or both fused (--judge).
 
 Audio events are the tuples from audio/cadence.py, timed with time.monotonic():
     ("beat", t, n, predicted_shoot), ("shoot", t, detected_at), ("reject", t, reason)
@@ -41,13 +43,17 @@ IDLE, LISTENING, ARMED, THROWING, RESULT = "IDLE", "LISTENING", "ARMED", "THROWI
 class Game:
     """Feed it audio events with handle() and call tick() at least every poll_ms.
     glove: a glove.flex.Glove (anything with latest(), start() and stop()), or None.
-    beat_source: how beats and SHOOT are labelled in the log: "AUDIO", "IMU" or "METRO"."""
+    beat_source: how beats and SHOOT are labelled in the log: "AUDIO", "IMU" or "METRO".
+    judge: who judges the human's throw: "camera", "glove" or "fused" (needs a glove)."""
 
     def __init__(self, hand, vision, policy, log, config=CONFIG, clock=None, glove=None,
-                 beat_source="AUDIO"):
+                 beat_source="AUDIO", judge="camera"):
+        if judge != "camera" and glove is None:
+            raise ValueError(f"judge {judge!r} needs a glove")
         self.hand, self.vision, self.policy, self.log = hand, vision, policy, log
         self.glove = glove
         self.beat_source = beat_source
+        self.judge = judge
         self.fusion = None         # the last poll's fusion.Fused (None without a glove)
         self.cfg = config
         self.clock = clock or Clock()
@@ -222,18 +228,29 @@ class Game:
         return max(r.est_finish, r.confirmed) + self.cfg.judge_after_ms / 1000
 
     def _judge(self, now):
-        """What did the human throw, as the camera sees it now, and did we win?"""
+        """What did the human throw, as the judge (main.py --judge) sees it now, and
+        did we win? The glove is left out, as in fusion.py, if faulted or unsure."""
         r = self.round
-        reading = self.vision.latest()
-        problem = problem_with(reading, now, self.cfg)
+        reading, by, problem = self.vision.latest(), "camera", ""
+        if self.judge != "camera":
+            f = fused_reading(reading if self.judge == "fused" else None, self.glove.latest(),
+                              now, self.cfg)
+            reading = f.reading
+            if f.glove_used:
+                by = f.source                    # "glove", or "camera+glove"
+            elif self.judge == "fused":
+                by = f"camera ({f.describe()})"  # the camera alone
+            else:
+                by, problem = "glove", f.describe()
+        problem = problem or problem_with(reading, now, self.cfg)
         if problem:
             r.human_throw, r.result = f"unclear ({problem})", "unclear"
         else:
             human, ours = reading.label, r.decision.move
             r.human_throw = f"{human} {reading.confidence:.2f}"
             r.result = "win" if BEATS[human] == ours else "draw" if human == ours else "lose"
-        self.log.say("JUDGE", f"the human shows {r.human_throw}; we threw {r.decision.move}"
-                              f" -> {r.result}")
+        self.log.say("JUDGE", f"{by}: the human shows {r.human_throw}; "
+                              f"we threw {r.decision.move} -> {r.result}")
 
     def _abort(self, outcome, why):
         """End the round early: the hand goes back to its idle pose."""

@@ -82,6 +82,9 @@ venv active:
     python pi/main.py --vision real --glove live --glove-pid p01
     python pi/main.py --audio file data/laptop_audio/p00/voice_20261111-190512.wav --vision-mode scripted --glove fake
 
+    # no camera: the glove alone decides and judges (a fallback if the camera fails)
+    python pi/main.py --vision off --glove live --glove-pid p01
+
     # beats and SHOOT from the arm pumps (the IMU on the hand) instead of the chant
     python pi/main.py --beats imu-fake                 # laptop: a fake IMU pumping every 0.5 s
     python pi/main.py --vision real --beats imu        # on the Pi: the MPU-6500
@@ -91,7 +94,7 @@ venv active:
 
 | Flag | Choices | Default |
 |---|---|---|
-| `--vision` | `fake`, `real` | `fake` |
+| `--vision` | `fake`, `real`, `off` (no camera: the glove alone decides and judges; needs `--glove`) | `fake` |
 | `--vision-mode` | `random`, `keyboard`, `scripted` (FakeVision) | `random` |
 | `--vision-script` | CSV for scripted mode | the demo script for the clip above |
 | `--hand` | `fake`, `real` | `fake` |
@@ -104,6 +107,7 @@ venv active:
 | `--person` | participant ID for `--play-test`, e.g. `p01` | – |
 | `--glove` | `off`, `fake` (the fake glove plays throws by itself), `live` (the ADS1115 on I2C bus 1), fused with the camera (`pi/control/README.md`, "Camera + glove") | `off` |
 | `--glove-pid` | whose glove calibration (`data/glove_calib/<pid>.json`); needed for `live` | the fake glove's own volts |
+| `--judge` | who judges the human's throw for win/lose: `camera`, `glove` (alone), `fused` (both, `pi/fusion.py`), or `auto`: the glove with `--vision off`, fused with a camera and a glove, else the camera. `glove`/`fused` need `--glove`; `camera`/`fused` need a camera | `auto` |
 
 It prints every event (beats, state changes, decisions, hand commands), a summary
 per round, and writes `results/game_<date>.csv` (columns in

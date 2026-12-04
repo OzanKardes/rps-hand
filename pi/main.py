@@ -9,6 +9,7 @@ Run from the repo root with the venv active:
         # score the camera: after each round, type what you threw (control/play_test.py)
     python pi/main.py --vision real --glove live --glove-pid p01
         # decide from the camera and p01's sensor glove together (fusion.py)
+    python pi/main.py --vision off --glove fake        # no camera: the glove decides and judges
     python pi/main.py --beats imu-fake                 # beats from (fake) arm pumps, no mic
     python pi/main.py --beats metronome --bpm 100      # the hand counts the rounds itself
 
@@ -41,8 +42,9 @@ GLOVE_BUS = 1  # the glove's I2C bus (shared with the PCA9685 for now; see glove
 def parse_args():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--vision", choices=["fake", "real"], default="fake",
-                    help="gesture recogniser (default: fake)")
+    ap.add_argument("--vision", choices=["fake", "real", "off"], default="fake",
+                    help="gesture recogniser; 'off' plays from the glove alone (needs --glove). "
+                         "Default: fake")
     ap.add_argument("--vision-mode", choices=["random", "keyboard", "scripted"], default="random",
                     help="FakeVision mode (default: random)")
     ap.add_argument("--vision-script", default=str(DEMO_SCRIPT),
@@ -77,6 +79,10 @@ def parse_args():
                     help="--glove: whose calibration to use (data/glove_calib/<pid>.json, "
                          "from tools/glove_live.py calibrate). Needed for live; without it "
                          "the fake glove uses its own volts")
+    ap.add_argument("--judge", choices=["auto", "camera", "glove", "fused"], default="auto",
+                    help="who judges the human's throw for the result: the camera, the glove "
+                         "alone, or both fused (fusion.py). 'auto': the glove with --vision "
+                         "off, fused with a camera and a glove, else the camera. Default: auto")
     args = ap.parse_args()
     if args.audio is not None and args.beats != "audio":
         ap.error("--audio is only used with --beats audio")
@@ -105,6 +111,17 @@ def parse_args():
                  "python tools/glove_live.py calibrate --pid p01)")
     if args.glove_pid and args.glove == "off":
         ap.error("--glove-pid is only used with --glove fake or --glove live")
+    add_glove = "add --glove fake, or --glove live --glove-pid p01"
+    if args.vision == "off" and args.glove == "off":
+        ap.error(f"--vision off leaves nothing to see the throw: {add_glove}")
+    if args.judge == "auto":
+        args.judge = ("glove" if args.vision == "off" else
+                      "fused" if args.glove != "off" else "camera")
+    if args.judge in ("glove", "fused") and args.glove == "off":
+        ap.error(f"--judge {args.judge} needs a glove: {add_glove}")
+    if args.judge in ("camera", "fused") and args.vision == "off":
+        ap.error(f"--judge {args.judge} needs a camera, but --vision is off: "
+                 "use --judge glove (or auto)")
     return args
 
 
@@ -127,6 +144,9 @@ def make_hand(args, config, clock, say):
 
 
 def make_vision(args, config, clock, say):
+    if args.vision == "off":
+        from vision.no_vision import NoVision
+        return NoVision()
     if args.vision == "real":
         from vision.real_vision import RealVision
         return RealVision()
@@ -206,7 +226,8 @@ def main():
     beat_source = {"audio": "AUDIO", "metronome": "METRO"}.get(args.beats, "IMU")
     beats = make_beats(args, imu, clock, lambda message: log.say(beat_source, message))
     policy = make_policy(config, random.Random(config.seed))
-    game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source)
+    game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source,
+                judge=args.judge)
 
     # Count time from here: vision and the beats start right after this (inside run()),
     # so with --audio file the printed times match the times in the recording.
@@ -217,13 +238,14 @@ def main():
                                "metronome": f" ({args.bpm:g} bpm, {args.round_gap_s:g} s gap)",
                                }.get(args.beats, "")
     log.say("START", f"vision {vision_name}, hand {args.hand}, beats {beats_name}, "
-                     f"glove {glove_name}, policy {config.policy}")
+                     f"glove {glove_name}, judge {args.judge}, policy {config.policy}")
     log.say("START", f"timing log: {csv_path}")
     play_test = None
     if args.play_test:
         from control.play_test import PlayTest
         play_test = PlayTest(args.person, REPO / config.log_dir / f"play_test_{stamp}.csv",
-                             guesser="camera+glove" if glove else "camera")
+                             guesser="glove" if args.vision == "off" else
+                             "camera+glove" if glove else "camera")
         log.say("START", f"play test for {args.person}: after each round, type what you threw")
     try:
         run(game, beats, hand, vision, log,

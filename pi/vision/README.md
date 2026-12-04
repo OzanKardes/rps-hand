@@ -10,6 +10,8 @@ Files:
   needs from any gesture recogniser
 - `fake_vision.py` – `FakeVision`: random, keyboard or scripted gestures, so the
   game runs without a camera or model
+- `no_vision.py` – `NoVision`: `main.py --vision off`, no camera at all
+  (`latest()` is always None), so the glove decides and judges alone
 - `real_vision.py` – `RealVision`: camera + model, **not written yet** (TODO in the file)
 - `scripts/demo_190512.csv` – the scripted human for
   `data/laptop_audio/p00/voice_20261111-190512.wav`

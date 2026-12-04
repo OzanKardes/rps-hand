@@ -17,6 +17,7 @@ from control.round_log import RoundLog
 from control.state_machine import Game, run
 from glove.flex import FINGERS, NO_INFORMATION, GloveReading
 from vision.fake_vision import FakeVision
+from vision.no_vision import NoVision  # noqa: F401 (the tests import it from here)
 
 # How cadence.py reports a chant (measured on the laptop clips):
 BEAT_DELAY = 0.09       # a beat is reported ~90 ms after it starts
@@ -95,19 +96,6 @@ class ScriptedGlove:
         return glove_reading(*rows[-1][1:], t=now) if rows else None
 
 
-class NoVision:
-    """A camera that never has a prediction: latest() is always None."""
-
-    def start(self):
-        pass
-
-    def stop(self):
-        pass
-
-    def latest(self):
-        return None
-
-
 def chant(start=1.0, gap=0.5, fourth="shoot"):
     """One round as cadence.py reports it. Returns (items, pred, confirmed_at).
 
@@ -130,12 +118,13 @@ def chant(start=1.0, gap=0.5, fourth="shoot"):
 
 
 def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AUDIO",
-              **config_changes):
+              judge="camera", **config_changes):
     """A Game with FakeHand, scripted FakeVision and ScriptedAudio on one SimClock.
 
     script: FakeVision rows (time_s, label, confidence); glove_rows: ScriptedGlove
     rows (time_s, shape, score, confidence), or None for no glove (--glove off);
-    beat_source: the beats' log label ("IMU" for --beats imu); config_changes: Config fields.
+    beat_source: the beats' log label ("IMU" for --beats imu); judge: who judges the
+    result (main.py --judge, after "auto" is resolved); config_changes: Config fields.
     """
     config = Config(**{"seed": 1, **config_changes})
     clock = SimClock()
@@ -147,7 +136,7 @@ def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AU
                             say=lambda message: log.say("VISION", message))
     glove = None if glove_rows is None else ScriptedGlove(clock, glove_rows)
     game = Game(hand, vision, make_policy(config, random.Random(config.seed)), log, config, clock,
-                glove=glove, beat_source=beat_source)
+                glove=glove, beat_source=beat_source, judge=judge)
     audio = ScriptedAudio(clock, audio_items)
     return SimpleNamespace(game=game, hand=hand, vision=vision, glove=glove, log=log, clock=clock,
                            audio=audio, lines=lines, config=config)

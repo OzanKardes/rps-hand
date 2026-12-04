@@ -6,7 +6,8 @@ confidence, a score per gesture and timestamps. Until the hardware arrives,
 everything runs and is tested on a laptop with a fake glove (the dry run).
 In the game it is off unless `main.py` is given `--glove fake` or `--glove live
 --glove-pid p01`; then `pi/fusion.py` combines it with the camera
-(`pi/control/README.md`, "Camera + glove"). An MPU-6500 IMU on the hand is
+(`pi/control/README.md`, "Camera + glove"), or with `--vision off` it plays
+alone. An MPU-6500 IMU on the hand is
 read too (see [The IMU](#the-imu-mpu-6500)), and `pump.py` counts the arm pumps
 in it to predict SHOOT (see [Arm pumps](#arm-pumps-pumppy)). With `main.py
 --beats imu` (or `imu-fake` for a dry run), `imu_beats.py` makes those pumps the

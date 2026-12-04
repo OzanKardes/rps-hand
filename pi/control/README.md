@@ -88,6 +88,12 @@ drop below `min_confidence`, so the hand falls back), and the surer of the two
 can win. The DECIDE line shows both, e.g.
 `camera paper 0.55 + glove paper 0.80 (conf 0.90) -> paper 0.80`.
 
+With `--vision off` there is no camera reading, so the glove decides alone, and
+the result is judged by `--judge` (default `auto`: the glove with `--vision off`,
+fused with a camera and a glove, else the camera). A glove that is left out at
+the judge leaves the camera alone (`fused`) or nothing (`glove`: "unclear").
+The JUDGE line names who judged, e.g. `glove: the human shows paper 0.80`.
+
 **When a decision can come.** From beat 3 (`Game._arm()`) the policy is polled.
 Paper and scissors have no earlier limit than their hold (`hold_ms`): seen
 from the first frames, they commit ~20 ms after beat 3 is reported, i.e. about
