@@ -49,3 +49,4 @@ Thumbs.db
 *.ckpt
 *.h5
 *.wav
+!pi/vision/model_hog_lr.npz
