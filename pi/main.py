@@ -12,6 +12,7 @@ Run from the repo root with the venv active:
     python pi/main.py --vision off --glove fake        # no camera: the glove decides and judges
     python pi/main.py --beats imu-fake                 # beats from (fake) arm pumps, no mic
     python pi/main.py --beats metronome --bpm 100      # the hand counts the rounds itself
+    python pi/main.py --beats metronome --quiet        # only the cue (ROCK ... SHOOT!) and results
 
 Each part is chosen with a flag. The real ones are only imported when their flag
 asks for them, so swapping a real part in means writing its file and passing the
@@ -31,6 +32,7 @@ sys.path.insert(0, str(PI))  # so "control.x", "vision.x" and "audio.x" import f
 
 from clock import Clock  # noqa: E402
 from config import CONFIG  # noqa: E402
+from control.cue import Cue  # noqa: E402
 from control.decision import make_policy  # noqa: E402
 from control.round_log import RoundLog  # noqa: E402
 from control.state_machine import Game, run  # noqa: E402
@@ -83,7 +85,16 @@ def parse_args():
                     help="who judges the human's throw for the result: the camera, the glove "
                          "alone, or both fused (fusion.py). 'auto': the glove with --vision "
                          "off, fused with a camera and a glove, else the camera. Default: auto")
+    ap.add_argument("--cue", choices=["on", "off"],
+                    help="show ROCK, PAPER and SCISSORS big, with a beep, on each beat the game "
+                         "counts, SHOOT! at the predicted SHOOT time, and the result after each "
+                         "round (control/cue.py). Default: on with --beats metronome, else off")
+    ap.add_argument("--quiet", action="store_true",
+                    help="hide the log lines, so only the cue, the results and errors show")
     args = ap.parse_args()
+    args.cue = args.cue or ("on" if args.beats == "metronome" else "off")
+    if args.quiet and args.cue == "off":
+        ap.error("--quiet hides everything but the cue, and the cue is off: add --cue on")
     if args.audio is not None and args.beats != "audio":
         ap.error("--audio is only used with --beats audio")
     args.audio = args.audio or ["live"]
@@ -138,7 +149,7 @@ def min_round_gap_s(hand):
 def make_hand(args, config, clock, say):
     if args.hand == "real":
         from control.real_hand import RealHand
-        return RealHand()
+        return RealHand(say=say)
     from control.fake_hand import FakeHand
     return FakeHand(config, clock, say)
 
@@ -222,15 +233,16 @@ def main():
     clock = Clock()
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
     csv_path = REPO / config.log_dir / f"game_{stamp}.csv"
-    log = RoundLog(clock, clock.now(), csv_path)
+    log = RoundLog(clock, clock.now(), csv_path, quiet=args.quiet)
 
     hand = make_hand(args, config, clock, lambda message: log.say("HAND", message))
     vision = make_vision(args, config, clock, lambda message: log.say("VISION", message))
     beat_source = {"audio": "AUDIO", "metronome": "METRO"}.get(args.beats, "IMU")
     beats = make_beats(args, imu, clock, lambda message: log.say(beat_source, message))
     policy = make_policy(config, random.Random(config.seed))
+    cue = Cue() if args.cue == "on" else None
     game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source,
-                judge=args.judge)
+                judge=args.judge, cue=cue)
 
     # Count time from here: vision and the beats start right after this (inside run()),
     # so with --audio file the printed times match the times in the recording.
@@ -241,7 +253,8 @@ def main():
                                "metronome": f" ({args.bpm:g} bpm, {args.round_gap_s:g} s gap)",
                                }.get(args.beats, "")
     log.say("START", f"vision {vision_name}, hand {args.hand}, beats {beats_name}, "
-                     f"glove {glove_name}, judge {args.judge}, policy {config.policy}")
+                     f"glove {glove_name}, judge {args.judge}, cue {args.cue}, "
+                     f"policy {config.policy}")
     log.say("START", f"timing log: {csv_path}")
     play_test = None
     if args.play_test:
@@ -253,7 +266,8 @@ def main():
     try:
         run(game, beats, hand, vision, log,
             after_round=play_test.after_round if play_test else None)
-        log.out(f"{len(log.rounds)} rounds logged to {csv_path}")
+        if not args.quiet:
+            log.out(f"{len(log.rounds)} rounds logged to {csv_path}")
     finally:
         if play_test:
             play_test.finish()  # the totals, also after Ctrl+C or an error

@@ -21,6 +21,12 @@ Files:
 - `calibration.json` – per servo: channel, `open_us`, `closed_us`
   (tune with `tools/servo_jog.py`)
 - `round_log.py` – console lines, and a CSV row + summary per round
+  (`--quiet`: no console lines but errors)
+- `cue.py` – `main.py --cue`: one big line with a beep for each beat counted
+  (ROCK, PAPER, SCISSORS), SHOOT! when the clock reaches the predicted SHOOT
+  time (the first `tick()` after it, so up to `poll_ms` late), and the judged
+  result in plain words (or `NO RESULT` and why). It only prints, so it never
+  delays the game loop
 - `play_test.py` – `main.py --play-test`: after each round, ask what the player
   really threw and score the camera (below)
 - `metronome.py` – `main.py --beats metronome`: the hand counts the rounds

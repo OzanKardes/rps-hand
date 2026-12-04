@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 from clock import SimClock
 from config import GESTURES, Config
+from control.cue import Cue
 from control.decision import make_policy
 from control.fake_hand import FakeHand
 from control.round_log import RoundLog
@@ -118,28 +119,36 @@ def chant(start=1.0, gap=0.5, fourth="shoot"):
 
 
 def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AUDIO",
-              judge="camera", **config_changes):
+              judge="camera", cue=False, quiet=False, **config_changes):
     """A Game with FakeHand, scripted FakeVision and ScriptedAudio on one SimClock.
 
     script: FakeVision rows (time_s, label, confidence); glove_rows: ScriptedGlove
     rows (time_s, shape, score, confidence), or None for no glove (--glove off);
     beat_source: the beats' log label ("IMU" for --beats imu); judge: who judges the
-    result (main.py --judge, after "auto" is resolved); config_changes: Config fields.
+    result (main.py --judge, after "auto" is resolved); cue, quiet: main.py --cue on
+    and --quiet; config_changes: Config fields. Every printed line goes to .lines;
+    each cue line also goes to .cues as (time printed, line).
     """
     config = Config(**{"seed": 1, **config_changes})
     clock = SimClock()
-    lines = []
-    log = RoundLog(clock, 0.0, out=lines.append)
+    lines, cues = [], []
+    log = RoundLog(clock, 0.0, out=lines.append, quiet=quiet)
+
+    def show(line):
+        cues.append((clock.now(), line))
+        lines.append(line)
+
     hand = FakeHand(config, clock, say=lambda message: log.say("HAND", message))
     if vision is None:
         vision = FakeVision("scripted", script, config, clock, t0=0.0,
                             say=lambda message: log.say("VISION", message))
     glove = None if glove_rows is None else ScriptedGlove(clock, glove_rows)
     game = Game(hand, vision, make_policy(config, random.Random(config.seed)), log, config, clock,
-                glove=glove, beat_source=beat_source, judge=judge)
+                glove=glove, beat_source=beat_source, judge=judge,
+                cue=Cue(out=show) if cue else None)
     audio = ScriptedAudio(clock, audio_items)
     return SimpleNamespace(game=game, hand=hand, vision=vision, glove=glove, log=log, clock=clock,
-                           audio=audio, lines=lines, config=config)
+                           audio=audio, lines=lines, cues=cues, config=config)
 
 
 def play(g):

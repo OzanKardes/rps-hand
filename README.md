@@ -92,6 +92,9 @@ venv active:
     # the hand counts the rounds itself, on a fixed tempo
     python pi/main.py --beats metronome --bpm 100 --round-gap-s 4
 
+    # just the cue (ROCK, PAPER, SCISSORS, SHOOT! with a beep) and each result, no log lines
+    python pi/main.py --beats metronome --quiet
+
 | Flag | Choices | Default |
 |---|---|---|
 | `--vision` | `fake`, `real`, `off` (no camera: the glove alone decides and judges; needs `--glove`) | `fake` |
@@ -107,6 +110,8 @@ venv active:
 | `--person` | participant ID for `--play-test`, e.g. `p01` | – |
 | `--glove` | `off`, `fake` (the fake glove plays throws by itself), `live` (the ADS1115 on I2C bus 1), fused with the camera (`pi/control/README.md`, "Camera + glove") | `off` |
 | `--glove-pid` | whose glove calibration (`data/glove_calib/<pid>.json`); needed for `live` | the fake glove's own volts |
+| `--cue` | `on`: on each beat the game counts, ROCK / PAPER / SCISSORS as one big line with a beep (`\a`; over SSH it plays on the laptop), SHOOT! when the clock reaches the predicted SHOOT time, and after each round the result in plain words, e.g. `YOU: rock   HAND: paper   -> HAND WINS` (`pi/control/cue.py`); `off` | `on` with `--beats metronome`, else `off` |
+| `--quiet` | hide the log lines, so only the cue, the results and errors show; needs the cue on | off |
 | `--judge` | who judges the human's throw for win/lose: `camera`, `glove` (alone), `fused` (both, `pi/fusion.py`), or `auto`: the glove with `--vision off`, fused with a camera and a glove, else the camera. `glove`/`fused` need `--glove`; `camera`/`fused` need a camera | `auto` |
 
 It prints every event (beats, state changes, decisions, hand commands), a summary

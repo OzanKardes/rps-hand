@@ -54,8 +54,9 @@ def _ms(a, b):
 class RoundLog:
     """Prints events with their time, and writes one CSV row per round."""
 
-    def __init__(self, clock, t0, csv_path=None, out=print):
+    def __init__(self, clock, t0, csv_path=None, out=print, quiet=False):
         self.clock, self.t0, self.out = clock, t0, out
+        self.quiet = quiet          # main.py --quiet: print only ERROR lines (the cue shows)
         self.rounds = []            # every Round written, for the tests
         self.csv_path = csv_path
         self._file = self._csv = None
@@ -70,7 +71,9 @@ class RoundLog:
         return "-" if t is None else f"{t - self.t0:.3f}s"
 
     def say(self, tag, message):
-        """Print one event line, stamped with the current time."""
+        """Print one event line, stamped with the current time (when quiet, only errors)."""
+        if self.quiet and tag != "ERROR":
+            return
         self.out(f"[{self.clock.now() - self.t0:8.3f}s] {tag:<7}{message}")
 
     def write(self, r):
@@ -79,8 +82,9 @@ class RoundLog:
         if self._csv is not None:
             self._csv.writerow(self.row(r))
             self._file.flush()
-        for line in self.summary(r):
-            self.out(line)
+        if not self.quiet:
+            for line in self.summary(r):
+                self.out(line)
 
     def close(self):
         if self._file is not None:

@@ -17,6 +17,9 @@ With a glove (main.py --glove), each poll fuses vision.latest() with
 glove.latest() (fusion.py) and the policy acts on the fused reading instead;
 with --vision off the camera reading is always None, so the glove decides alone.
 The result is judged by the camera, the glove alone, or both fused (--judge).
+With a cue (main.py --cue, control/cue.py), each beat counted prints ROCK, PAPER
+or SCISSORS, the first tick at the predicted SHOOT time prints SHOOT!, and the
+judged result (or why there is none) prints in plain words.
 
 Audio events are the tuples from audio/cadence.py, timed with time.monotonic():
     ("beat", t, n, predicted_shoot), ("shoot", t, detected_at), ("reject", t, reason)
@@ -44,16 +47,19 @@ class Game:
     """Feed it audio events with handle() and call tick() at least every poll_ms.
     glove: a glove.flex.Glove (anything with latest(), start() and stop()), or None.
     beat_source: how beats and SHOOT are labelled in the log: "AUDIO", "IMU" or "METRO".
-    judge: who judges the human's throw: "camera", "glove" or "fused" (needs a glove)."""
+    judge: who judges the human's throw: "camera", "glove" or "fused" (needs a glove).
+    cue: a control.cue.Cue (main.py --cue), or None."""
 
     def __init__(self, hand, vision, policy, log, config=CONFIG, clock=None, glove=None,
-                 beat_source="AUDIO", judge="camera"):
+                 beat_source="AUDIO", judge="camera", cue=None):
         if judge != "camera" and glove is None:
             raise ValueError(f"judge {judge!r} needs a glove")
         self.hand, self.vision, self.policy, self.log = hand, vision, policy, log
         self.glove = glove
         self.beat_source = beat_source
         self.judge = judge
+        self.cue = cue
+        self.shoot_cued = False    # SHOOT! shown for the round in play
         self.fusion = None         # the last poll's fusion.Fused (None without a glove)
         self.cfg = config
         self.clock = clock or Clock()
@@ -102,6 +108,8 @@ class Game:
             self.log.say("IGNORE", f"beat {n} outside a round")
             return
         self.last_beat = self.clock.now()
+        if self.cue is not None:
+            self.cue.beat(n)
         if self.state == IDLE and self.cfg.idle_pose == "rest":
             self.hand.ready_pose()  # wake up from REST; the pumping starts on the next beat
         elif n in self.cfg.pump_on_beats:
@@ -141,6 +149,9 @@ class Game:
         r = self.round
         if r is None:
             return
+        if self.cue is not None and not self.shoot_cued and now >= r.pred:
+            self.shoot_cued = True
+            self.cue.shoot()
         self._poll_vision(now)
         if self.state == ARMED and self.throw_at is not None and now >= self.throw_at:
             self._throw()
@@ -184,6 +195,7 @@ class Game:
         self.rounds_played += 1
         self.round = Round(self.rounds_played, self.policy.name, pred)
         self.throw_at = None
+        self.shoot_cued = False
         self.policy.start_round(pred)
         self._to(ARMED, f"beat 3, SHOOT predicted at {self.log.rel(pred)}")
 
@@ -243,18 +255,22 @@ class Game:
             else:
                 by, problem = "glove", f.describe()
         problem = problem or problem_with(reading, now, self.cfg)
+        human, ours = (None if problem else reading.label), r.decision.move
         if problem:
             r.human_throw, r.result = f"unclear ({problem})", "unclear"
         else:
-            human, ours = reading.label, r.decision.move
             r.human_throw = f"{human} {reading.confidence:.2f}"
             r.result = "win" if BEATS[human] == ours else "draw" if human == ours else "lose"
         self.log.say("JUDGE", f"{by}: the human shows {r.human_throw}; "
-                              f"we threw {r.decision.move} -> {r.result}")
+                              f"we threw {ours} -> {r.result}")
+        if self.cue is not None:
+            self.cue.result(human, ours, r.result)
 
     def _abort(self, outcome, why):
         """End the round early: the hand goes back to its idle pose."""
         self.log.say("ABORT", why)
+        if self.cue is not None:
+            self.cue.cancelled(why)
         self._to(IDLE, outcome)
         self._go_idle_pose()
         self._close_round(outcome)
