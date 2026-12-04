@@ -1,7 +1,7 @@
 # pi/vision/
 
 Captures frames from the PS3 Eye (320x240, YUYV, ~147 fps measured) and runs
-the small custom model to predict the throw before it lands.
+the trained model on each one to read the throw as it forms.
 
 Files:
 - `capture.py` – `Camera` class: opens the PS3 Eye, applies manual exposure
@@ -12,11 +12,15 @@ Files:
   game runs without a camera or model
 - `no_vision.py` – `NoVision`: `main.py --vision off`, no camera at all
   (`latest()` is always None), so the glove decides and judges alone
-- `real_vision.py` – `RealVision`: camera + model, **not written yet** (TODO in the file)
+- `features.py` – what the model sees of a frame, in plain numpy: the 2x2
+  downsample to 120x160 and the HOG vector (5940 numbers), the same numbers as
+  training (`training/baseline_lopo.py`, scikit-image's `hog`)
+- `real_vision.py` – `RealVision`: camera + model, see [RealVision](#realvision);
+  also `HogModel`, which reads the model file (and `save_model()`, which writes it)
+- `model_hog_lr.npz` – the trained model, from `training/train_final.py` on the
+  laptop. Not in git (`*.npz`): copy it here on the Pi
 - `scripts/demo_190512.csv` – the scripted human for
   `data/laptop_audio/p00/voice_20261111-190512.wav`
-- `preprocess` (planned) – greyscale / crop / normalise frames for the model
-- `inference` (planned) – load exported model and predict the throw
 
 ## The Vision interface
 
@@ -56,16 +60,34 @@ older than 100 ms, "none", or below 0.6 confidence (`pi/config.py`).
 Like the real camera it delivers frames at 120 fps, each ready 15 ms after
 capture.
 
-## Writing RealVision
+## RealVision
 
-The steps are in the docstring of `real_vision.py`: a background thread reads
-each new frame from `Camera`, runs the model and stores
-`GesturePrediction.from_probs(probs, t_capture=frame_timestamp)`; `latest()`
-just returns it. Then, on the Pi with the camera plugged in, from `pi/`:
+`python pi/main.py --vision real` (on the Pi, with `model_hog_lr.npz` here).
+A background thread takes the newest frame from `Camera`, turns it greyscale
+as `tools/record_pi.py` saved the training clips, computes `features.py`'s HOG
+vector, and runs the model in numpy: standardise, dot, softmax. It stores
+`GesturePrediction.from_probs(probs, t_capture=<the frame's timestamp>)`, which
+`latest()` returns without waiting. When inference is slower than the camera,
+the frames in between are skipped. `stop()` prints the frames processed per
+second, the mean inference time (features + model) and how many camera frames
+were skipped. About 3 ms a frame on the laptop; measure it on the Pi.
+
+Only numpy and OpenCV run here: scikit-learn trains the model on the laptop
+(`training/train_final.py`) and exports plain arrays. To get a new model onto
+the Pi:
+
+    python training/train_final.py                      # laptop, writes pi/vision/model_hog_lr.npz
+    python tools/vision_replay.py data/raw/p01/paper_000.npz  # a clip through it, no camera
+
+then copy `model_hog_lr.npz` to `pi/vision/` on the Pi. Check it there with the
+camera plugged in, from `pi/` (moves nothing):
 
     RPS_REAL_VISION=1 python -m unittest tests.test_vision_contract -v
 
-and play with `python pi/main.py --vision real`.
+The tests (`tests/test_features.py`, `tests/test_real_vision.py`) need no
+camera: a fake camera feeds recorded frames from `data/raw` through
+`RealVision`. The comparison with scikit-image runs where scikit-image is
+installed (the laptop).
 
 ## Test capture
 

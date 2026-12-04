@@ -16,6 +16,14 @@ Files:
   and over time. Method in its docstring; results go to `results/vision_v2_<date>/`
   (`summary.md`, CSVs, PNGs)
 - `test_vision_v2_lopo.py` – checks for it on made-up data
+- `train_final.py` – trains the model the Pi runs: the baseline's recipe
+  (HOG + standardise + logistic regression, C = 1, rock / paper / scissors /
+  none) on every clip in `data/raw/`, or `--persons p01 p03`, using the frames
+  in `--window` (default SHOOT +0.2 to +0.7 s) and the features from
+  `pi/vision/features.py`. Prints the training frames per class and writes
+  `pi/vision/model_hog_lr.npz` (gitignored: copy it to the Pi), then checks the
+  Pi's numpy inference gives scikit-learn's probabilities
+- `test_train_final.py` – checks for it on made-up clips
 - `mark_landing.py` – when each throw lands (the hand stops and holds its
   shape, before or after SHOOT), from frame-difference motion; method and
   thresholds in its docstring. Writes `data/landing.csv` and prints
@@ -39,6 +47,7 @@ scikit-learn and matplotlib; the repo's `.venv` doesn't):
     python training/baseline_lopo.py
     python training/vision_v2_lopo.py
     python training/compare_baselines.py results/vision_baseline_<old> results/vision_baseline_<new>
+    python training/train_final.py
     python -m unittest discover -s training
 
 Planned files:
@@ -46,7 +55,6 @@ Planned files:
 - `model` – small custom CNN definition
 - `train` – training loop
 - `eval` – evaluation metrics and plots
-- `export` – export trained model for Pi inference
 
 ## Known issues with the recorded data
 

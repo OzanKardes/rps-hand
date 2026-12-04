@@ -124,10 +124,11 @@ Tests, no mic, camera or hand needed (from `pi/`):
 `main.py` never changes: each real part is one file plus one flag.
 
 1. **Write the class.** The hand is `RealHand` in `pi/control/real_hand.py`
-   (spec: "Hand interface spec" in `pi/control/README.md`); vision is
-   `RealVision` in `pi/vision/real_vision.py` (steps in its docstring). Both
-   files already exist as stubs; replace each `NotImplementedError` by
-   following its TODO. Keep the constructor argument-free.
+   (spec: "Hand interface spec" in `pi/control/README.md`). Vision is
+   `RealVision` in `pi/vision/real_vision.py`, written: it needs the model,
+   trained on the laptop with `python training/train_final.py` and copied to
+   `pi/vision/model_hog_lr.npz` on the Pi (`pi/vision/README.md`, "RealVision").
+   Keep the constructor argument-free.
 2. **Pass the contract tests on the Pi**, from `pi/`. They are the same tests
    the fakes pass:
 

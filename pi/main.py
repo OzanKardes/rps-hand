@@ -149,7 +149,10 @@ def make_vision(args, config, clock, say):
         return NoVision()
     if args.vision == "real":
         from vision.real_vision import RealVision
-        return RealVision()
+        try:
+            return RealVision(say=say)
+        except (FileNotFoundError, ValueError) as e:  # no model file, or one that doesn't fit
+            sys.exit(f"--vision real: {e}")
     from vision.fake_vision import FakeVision, load_script
     script = load_script(args.vision_script) if args.vision_mode == "scripted" else None
     return FakeVision(args.vision_mode, script, config, clock, say=say)

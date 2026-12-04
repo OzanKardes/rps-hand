@@ -7,6 +7,12 @@ Files:
   (via `pi/vision/capture.Camera`) and an on-screen ROCK / PAPER / SCISSORS /
   SHOOT metronome; optional mic onsets via `pi/audio/trigger.Trigger`
 - `record.py` – laptop-webcam prototype of the recorder (not for the real dataset)
+- `vision_replay.py` – runs recorded clips through the camera model without a
+  camera: the same features and `pi/vision/model_hog_lr.npz` as `RealVision`.
+  Every 20 ms from SHOOT −0.5 s to +0.9 s it prints the predicted label, its
+  probability and the inference ms, then the clip's answer over the training
+  window and the mean inference time.
+  `python tools/vision_replay.py data/raw/p01/paper_000.npz [--model other.npz]`
 - `eye_av_test.py` – checks whether the PS3 Eye's video (full fps) and mic can
   run together over USB: video only, audio only, then both, logging camera fps,
   audio blocks and overflows each second to `results/eye_av_test_<date>.csv`.
