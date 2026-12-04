@@ -115,6 +115,18 @@ class Quiet(unittest.TestCase):
         self.assertIn("ERROR  hand.safe_stop() failed", lines[0])
 
 
+class ReadyLine(unittest.TestCase):
+    def test_says_what_to_do_for_each_beat_source(self):
+        for source, says in [("AUDIO", "say 'rock, paper, scissors, shoot'"),
+                             ("METRO", "the hand counts"), ("IMU", "pump your fist")]:
+            with self.subTest(source=source):
+                g = make_game(SCRIPT, [], beat_source=source)
+                play(g)
+                ready = next(line for line in g.lines if "] READY " in line)  # the tag, not the pose
+                self.assertIn(says, ready)
+                self.assertEqual(source == "AUDIO", "say 'rock" in ready)
+
+
 class Flags(unittest.TestCase):
     def parse(self, *argv):
         """main.parse_args() on argv; a refusal's SystemExit carries argparse's message."""

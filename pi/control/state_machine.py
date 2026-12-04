@@ -41,6 +41,9 @@ from control.round_log import Round
 from fusion import fused_reading
 
 IDLE, LISTENING, ARMED, THROWING, RESULT = "IDLE", "LISTENING", "ARMED", "THROWING", "RESULT"
+READY = {"AUDIO": "say 'rock, paper, scissors, shoot'",  # what to do, per beat source
+         "IMU": "pump your fist on each beat, then throw on SHOOT",
+         "METRO": "the hand counts ROCK, PAPER, SCISSORS: throw on SHOOT!"}
 
 
 class Game:
@@ -300,7 +303,7 @@ class Game:
         self.state = state
 
 
-def run(game, audio, hand, vision, log, after_round=None):
+def run(game, audio, hand, vision, log, after_round=None, window=None):
     """The main loop: start the parts, feed audio events to the game, and stop
     everything safely whatever happens. It ends on Ctrl+C, on an error (raised
     again once the hand is safe), or when a recording has ended and the last
@@ -308,7 +311,11 @@ def run(game, audio, hand, vision, log, after_round=None):
 
     after_round(round), if given, is called with each round once it is logged
     (main.py --play-test uses it to ask the player what they threw). It may take
-    a while, so the audio heard meanwhile is thrown away afterwards."""
+    a while, so the audio heard meanwhile is thrown away afterwards.
+
+    window, if given (main.py --show: a vision.display.CameraWindow), is updated
+    each time round the loop, here in the main thread; q in it stops the game
+    as Ctrl+C does."""
     audio_ended = False
     rounds_seen = 0
     try:
@@ -318,7 +325,8 @@ def run(game, audio, hand, vision, log, after_round=None):
         if game.glove is not None:
             game.glove.start()
         audio.start()
-        log.say("READY", "say 'rock, paper, scissors, shoot' (Ctrl+C to stop)")
+        stop = "Ctrl+C, or q in the camera window," if window else "Ctrl+C"
+        log.say("READY", f"{READY.get(game.beat_source, 'play')} ({stop} to stop)")
         while not (audio_ended and game.round is None):
             event = audio.get(timeout=game.wait_s())
             if event is not None and event[0] == "end":
@@ -332,6 +340,10 @@ def run(game, audio, hand, vision, log, after_round=None):
                     after_round(r)
                 rounds_seen = len(log.rounds)
                 audio_ended = drop_old_audio(audio) or audio_ended
+            if window is not None and window.update():
+                log.say("STOP", "q in the camera window")
+                game.interrupt("q pressed")
+                break
     except KeyboardInterrupt:
         log.say("STOP", "Ctrl+C")
         game.interrupt("Ctrl+C")
@@ -340,7 +352,7 @@ def run(game, audio, hand, vision, log, after_round=None):
         game.interrupt(f"error: {type(e).__name__}")
         raise
     finally:
-        stop_safely(hand, vision, audio, log, game.glove)
+        stop_safely(hand, vision, audio, log, game.glove, window)
 
 
 def drop_old_audio(audio):
@@ -354,7 +366,7 @@ def drop_old_audio(audio):
             return True
 
 
-def stop_safely(hand, vision, audio, log, glove=None):
+def stop_safely(hand, vision, audio, log, glove=None, window=None):
     """hand.safe_stop() first - a second Ctrl+C can't interrupt it - then the rest.
     A failing step is logged and the next one still runs."""
     in_main_thread = threading.current_thread() is threading.main_thread()
@@ -363,6 +375,8 @@ def stop_safely(hand, vision, audio, log, glove=None):
              ("audio.stop", audio.stop)]
     if glove is not None:
         steps.append(("glove.stop", glove.stop))
+    if window is not None:
+        steps.append(("window.close", window.close))
     try:
         for name, step in steps:
             try:

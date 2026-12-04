@@ -5,6 +5,7 @@ Run from the repo root with the venv active:
         --vision-mode scripted                         # replay a recording, scripted human
     python pi/main.py --vision-mode keyboard           # live mic; press r/p/s around SHOOT
     python pi/main.py --vision real --hand real        # on the Pi, once the real parts exist
+    python pi/main.py --vision real --beats metronome --show   # with the camera window (q stops)
     python pi/main.py --vision real --play-test --person p01
         # score the camera: after each round, type what you threw (control/play_test.py)
     python pi/main.py --vision real --glove live --glove-pid p01
@@ -91,7 +92,19 @@ def parse_args():
                          "round (control/cue.py). Default: on with --beats metronome, else off")
     ap.add_argument("--quiet", action="store_true",
                     help="hide the log lines, so only the cue, the results and errors show")
+    ap.add_argument("--show", action="store_true",
+                    help="--vision real: a camera window with the model's reading, the cue and "
+                         "the last result (vision/display.py); q in it stops the game. Needs a "
+                         "screen: the Pi's desktop, or DISPLAY=:0 over SSH")
     args = ap.parse_args()
+    if args.show and args.vision != "real":
+        ap.error("--show shows the camera, so it needs --vision real")
+    if args.show:
+        from vision.display import has_screen
+        if not has_screen():
+            ap.error("--show needs a screen, and there is none here (no DISPLAY or "
+                     "WAYLAND_DISPLAY): run it on the Pi's desktop, or over SSH with "
+                     "DISPLAY=:0 python pi/main.py ...")
     args.cue = args.cue or ("on" if args.beats == "metronome" else "off")
     if args.quiet and args.cue == "off":
         ap.error("--quiet hides everything but the cue, and the cue is off: add --cue on")
@@ -240,7 +253,9 @@ def main():
     beat_source = {"audio": "AUDIO", "metronome": "METRO"}.get(args.beats, "IMU")
     beats = make_beats(args, imu, clock, lambda message: log.say(beat_source, message))
     policy = make_policy(config, random.Random(config.seed))
-    cue = Cue() if args.cue == "on" else None
+    cue = None  # the window shows the cue even when it isn't printed (--cue off)
+    if args.cue == "on" or args.show:
+        cue = Cue(clock=clock) if args.cue == "on" else Cue(out=None, clock=clock)
     game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source,
                 judge=args.judge, cue=cue)
 
@@ -256,6 +271,11 @@ def main():
                      f"glove {glove_name}, judge {args.judge}, cue {args.cue}, "
                      f"policy {config.policy}")
     log.say("START", f"timing log: {csv_path}")
+    window = None
+    if args.show:
+        from vision.display import CameraWindow, Display
+        window = CameraWindow(Display(), vision, clock, cue,
+                              say=lambda message: log.say("WINDOW", message))
     play_test = None
     if args.play_test:
         from control.play_test import PlayTest
@@ -265,7 +285,7 @@ def main():
         log.say("START", f"play test for {args.person}: after each round, type what you threw")
     try:
         run(game, beats, hand, vision, log,
-            after_round=play_test.after_round if play_test else None)
+            after_round=play_test.after_round if play_test else None, window=window)
         if not args.quiet:
             log.out(f"{len(log.rounds)} rounds logged to {csv_path}")
     finally:

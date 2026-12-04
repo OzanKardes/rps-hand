@@ -140,10 +140,11 @@ class WithAFakeCamera(TempModel):
         self.frames, self.stamps = clip_frames()
         self.lines = []
 
-    def run_vision(self, camera):
-        """Start RealVision on the camera, wait until it has used every frame, stop
-        it. Returns (vision, its latest prediction before stop())."""
-        vision = RealVision(self.path, camera, say=self.lines.append)
+    def run_vision(self, camera, model=True):
+        """Start RealVision on the camera (without a model if model is False), wait
+        until it has used every frame, stop it. Returns (vision, its latest prediction
+        before stop())."""
+        vision = RealVision(self.path if model else None, camera, say=self.lines.append)
         self.assertIsNone(vision.latest())  # nothing before start()
         vision.start()
         deadline = time.monotonic() + 10
@@ -177,6 +178,26 @@ class WithAFakeCamera(TempModel):
     def test_frames_skipped_while_busy_are_counted(self):
         vision, _ = self.run_vision(FakeCamera(self.frames, self.stamps, id_step=3))
         self.assertEqual(vision.skipped, 2 * (len(self.frames) - 1))
+
+    def test_latest_frame_is_the_latest_predictions(self):
+        vision, p = self.run_vision(FakeCamera(self.frames, self.stamps))
+        frame, t = vision.latest_frame()
+        np.testing.assert_array_equal(frame, self.frames[-1])
+        self.assertEqual(t, p.t_capture)
+
+    def test_rates_of_the_camera_and_the_model(self):
+        vision, _ = self.run_vision(FakeCamera(self.frames, self.stamps, id_step=3))
+        camera, model = vision.rates()
+        self.assertAlmostEqual(model, (len(self.frames) - 1) / (self.stamps[-1] - self.stamps[0]))
+        self.assertAlmostEqual(camera, 3 * model)  # 3 camera frames for each one predicted
+
+    def test_without_a_model_only_the_frames(self):
+        vision, p = self.run_vision(FakeCamera(self.frames, self.stamps), model=False)
+        self.assertIsNone(p)
+        np.testing.assert_array_equal(vision.latest_frame()[0], self.frames[-1])
+        self.assertIsNone(vision.rates()[1])
+        self.assertEqual(self.lines[0], "no model: frames only")
+        self.assertIn("; no model;", self.lines[-1])
 
     def test_stop_before_start_and_twice(self):
         vision = RealVision(self.path, FakeCamera(self.frames, self.stamps), say=self.lines.append)

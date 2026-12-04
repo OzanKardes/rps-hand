@@ -95,6 +95,9 @@ venv active:
     # just the cue (ROCK, PAPER, SCISSORS, SHOOT! with a beep) and each result, no log lines
     python pi/main.py --beats metronome --quiet
 
+    # on the Pi's screen: a camera window with the model's reading, the cue and the result
+    python pi/main.py --vision real --beats metronome --show
+
 | Flag | Choices | Default |
 |---|---|---|
 | `--vision` | `fake`, `real`, `off` (no camera: the glove alone decides and judges; needs `--glove`) | `fake` |
@@ -112,6 +115,7 @@ venv active:
 | `--glove-pid` | whose glove calibration (`data/glove_calib/<pid>.json`); needed for `live` | the fake glove's own volts |
 | `--cue` | `on`: on each beat the game counts, ROCK / PAPER / SCISSORS as one big line with a beep (`\a`; over SSH it plays on the laptop), SHOOT! when the clock reaches the predicted SHOOT time, and after each round the result in plain words, e.g. `YOU: rock   HAND: paper   -> HAND WINS` (`pi/control/cue.py`); `off` | `on` with `--beats metronome`, else `off` |
 | `--quiet` | hide the log lines, so only the cue, the results and errors show; needs the cue on | off |
+| `--show` | `--vision real` only: a camera window, scaled up 2x, with the model's top label and a bar per class, the cue word large while it is current, the last result and the camera and model fps (`pi/vision/display.py`). Drawn from the game loop at most every 33 ms; q in the window stops the game as Ctrl+C does. Needs a screen: the Pi's desktop, or `DISPLAY=:0` over SSH. Without the game: `tools/camera_view.py` | off |
 | `--judge` | who judges the human's throw for win/lose: `camera`, `glove` (alone), `fused` (both, `pi/fusion.py`), or `auto`: the glove with `--vision off`, fused with a camera and a glove, else the camera. `glove`/`fused` need `--glove`; `camera`/`fused` need a camera | `auto` |
 
 It prints every event (beats, state changes, decisions, hand commands), a summary

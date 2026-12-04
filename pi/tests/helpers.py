@@ -145,7 +145,7 @@ def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AU
     glove = None if glove_rows is None else ScriptedGlove(clock, glove_rows)
     game = Game(hand, vision, make_policy(config, random.Random(config.seed)), log, config, clock,
                 glove=glove, beat_source=beat_source, judge=judge,
-                cue=Cue(out=show) if cue else None)
+                cue=Cue(out=show, clock=clock) if cue else None)
     audio = ScriptedAudio(clock, audio_items)
     return SimpleNamespace(game=game, hand=hand, vision=vision, glove=glove, log=log, clock=clock,
                            audio=audio, lines=lines, cues=cues, config=config)

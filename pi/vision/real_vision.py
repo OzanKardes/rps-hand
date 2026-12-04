@@ -13,10 +13,13 @@ opens vision.capture.Camera() and runs a background thread:
 t is the frame's own time.monotonic() from Camera, not when inference finished,
 so the game can tell how old a reading is. Camera keeps only the newest frame, so
 when inference is slower than the camera the frames in between are skipped.
-latest() returns the newest prediction (None before the first) without waiting.
-stop() stops the thread, closes the camera and says the mean inference time
-(features + model) and the frames processed per second. Only numpy and OpenCV
-here: no scikit-learn or scikit-image on the Pi.
+latest() returns the newest prediction (None before the first) and
+latest_frame() the frame it was made from, both without waiting; rates() gives
+the camera's and the model's frame rates over the last frames (for the camera
+window, vision/display.py). stop() stops the thread, closes the camera and says
+the mean inference time (features + model) and the frames processed per second.
+With model_path=None there is no model: only the frames (tools/camera_view.py
+--no-model). Only numpy and OpenCV here: no scikit-learn or scikit-image on the Pi.
 
 Check it on the Pi (needs the camera and the model, moves nothing):
     cd pi
@@ -26,6 +29,7 @@ and play with:  python pi/main.py --vision real
 
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -35,6 +39,7 @@ from vision.gesture import LABELS, GesturePrediction, Vision
 
 MODEL_PATH = Path(__file__).resolve().parent / "model_hog_lr.npz"
 READ_TIMEOUT_S = 0.5  # wait this long for a new frame, then check whether to stop
+RATE_FRAMES = 60      # rates() counts over the last this many frames
 
 
 def save_model(path, mean, scale, coef, intercept, labels, window, persons, clips, date):
@@ -102,11 +107,14 @@ class RealVision(Vision):
     a fake); without one, start() opens the PS3 Eye."""
 
     def __init__(self, model_path=MODEL_PATH, camera=None, say=None):
-        self.model = HogModel(model_path)  # now, so a missing model stops main.py at once
+        # loaded now, so a missing model stops main.py at once; None: no model, frames only
+        self.model = None if model_path is None else HogModel(model_path)
         self.camera = camera
         self.say = say or (lambda message: print(f"[vision] {message}"))
         self._lock = threading.Lock()
-        self._latest = None
+        self._latest = None        # the newest prediction (always None without a model)
+        self._latest_frame = None  # (the frame it was made from, that frame's capture time)
+        self._recent = deque(maxlen=RATE_FRAMES)  # (capture time, frame id) of the last frames
         self._running = False
         self._thread = None
         self.frames = 0      # frames turned into predictions
@@ -118,7 +126,7 @@ class RealVision(Vision):
         if self.camera is None:
             from vision.capture import Camera  # OpenCV: only on the Pi
             self.camera = Camera()
-        self.say(f"model {self.model.describe()}")
+        self.say(f"model {self.model.describe()}" if self.model else "no model: frames only")
         self._running = True
         self._thread = threading.Thread(target=self._loop, name="vision", daemon=True)
         self._thread.start()
@@ -134,10 +142,12 @@ class RealVision(Vision):
                 self.skipped += frame_id - last_id - 1
             last_id = frame_id
             started = time.perf_counter()
-            prediction = GesturePrediction.from_probs(self.model.probs(grey(frame)), t_capture=t)
+            prediction = (GesturePrediction.from_probs(self.model.probs(grey(frame)), t_capture=t)
+                          if self.model else None)
             self.infer_s += time.perf_counter() - started
             with self._lock:
-                self._latest = prediction
+                self._latest, self._latest_frame = prediction, (frame, t)
+                self._recent.append((t, frame_id))
             self.frames += 1
             if self.first_t is None:
                 self.first_t = t
@@ -146,6 +156,24 @@ class RealVision(Vision):
     def latest(self):
         with self._lock:
             return self._latest
+
+    def latest_frame(self):
+        """(frame, t_capture): the frame the newest prediction was made from, as the
+        camera gave it, and its capture time. None before the first. Never waits."""
+        with self._lock:
+            return self._latest_frame
+
+    def rates(self):
+        """(camera fps, model fps) over the last RATE_FRAMES frames: how fast the camera
+        delivers frames, and how many of them get a prediction (None without a model).
+        (None, None) until there are two frames."""
+        with self._lock:
+            recent = list(self._recent)
+        span = recent[-1][0] - recent[0][0] if len(recent) > 1 else 0.0
+        if span <= 0:
+            return None, None
+        camera = (recent[-1][1] - recent[0][1]) / span
+        return camera, ((len(recent) - 1) / span if self.model else None)
 
     def stop(self):
         """Stop the thread, close the camera and say how fast it ran. Safe to call twice."""
@@ -167,6 +195,7 @@ class RealVision(Vision):
         return (self.frames - 1) / span if span > 0 else 0.0
 
     def timing(self):
-        return (f"{self.frames} frames processed, {self.fps():.1f} per second; inference "
-                f"{self.infer_ms():.1f} ms per frame on average; {self.skipped} camera frames "
-                f"skipped while it was busy")
+        work = (f"inference {self.infer_ms():.1f} ms per frame on average" if self.model
+                else "no model")
+        return (f"{self.frames} frames processed, {self.fps():.1f} per second; {work}; "
+                f"{self.skipped} camera frames skipped while it was busy")

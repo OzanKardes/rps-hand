@@ -7,6 +7,11 @@ Files:
   (via `pi/vision/capture.Camera`) and an on-screen ROCK / PAPER / SCISSORS /
   SHOOT metronome; optional mic onsets via `pi/audio/trigger.Trigger`
 - `record.py` – laptop-webcam prototype of the recorder (not for the real dataset)
+- `camera_view.py` – the camera window without the game, for framing the
+  scene (on the Pi's screen, or `DISPLAY=:0`): the model's reading, its bars
+  and the fps on the live picture; `--no-model` shows the camera only (no
+  model file needed); `--snapshot out.png` saves one frame with the overlay and
+  exits, so it works over plain SSH
 - `vision_replay.py` – runs recorded clips through the camera model without a
   camera: the same features and `pi/vision/model_hog_lr.npz` as `RealVision`.
   Every 20 ms from SHOOT −0.5 s to +0.9 s it prints the predicted label, its
