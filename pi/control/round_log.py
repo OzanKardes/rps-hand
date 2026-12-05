@@ -30,6 +30,8 @@ class Round:
     glove_first: float | None = None    # sample time of the first glove reading showing the throw
     elbow_start: float | None = None    # when hand.shoot() was called (the elbow's stroke)
     elbow_land: float | None = None     # elbow_start + hand.estimated_shoot_time_s()
+    human_tempo: float | None = None    # seconds between the human's pumps (this count)
+    pump_lag: float | None = None       # hand.pump() sent minus the detected pump, mean
     human_throw: str = ""               # what the judge (--judge) saw when the result was judged
     result: str = ""                    # win / draw / lose / unclear, against human_throw
     outcome: str = ""                   # the result, or why the round ended without one
@@ -49,6 +51,8 @@ FIELDS = [
     # the chain, in ms from the predicted SHOOT (the time the elbow is aimed at)
     "glove_first_read_ms", "decision_ms", "elbow_start_ms", "elbow_land_ms",
     "fingers_start_ms", "fingers_land_ms",
+    # the pumps: the human's tempo, and how far behind each one the hand's began
+    "human_tempo_ms", "pump_lag_ms",
 ]
 
 
@@ -127,6 +131,7 @@ class RoundLog:
             "finish_after_predicted_ms": _ms(r.est_finish, r.pred),
             "human_throw": r.human_throw, "note": r.note,
             **{f"{name}_ms": _ms(t, r.pred) for name, t in self.chain(r)},
+            "human_tempo_ms": _ms(r.human_tempo, 0), "pump_lag_ms": _ms(r.pump_lag, 0),
         }
 
     @staticmethod
@@ -150,6 +155,9 @@ class RoundLog:
                  f" | confirmed {rel(r.confirmed)}",
                  "  timing  vs SHOOT: " + " | ".join(f"{name.replace('_', ' ')} {ms(t, r.pred)}"
                                                      for name, t in self.chain(r))]
+        if r.human_tempo is not None or r.pump_lag is not None:
+            lines.append(f"  pumps   human tempo {ms(r.human_tempo, 0).lstrip('+')} between "
+                         f"pumps | hand down-stroke {ms(r.pump_lag, 0)} after each pump")
         d = r.decision
         readable = "never"
         if r.first_readable is not None:

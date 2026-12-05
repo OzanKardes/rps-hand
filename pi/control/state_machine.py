@@ -14,8 +14,25 @@ so it lands at SHOOT. The decision only sets the fingers and wrist (hand.throw()
 timed to finish with the elbow, or at once if it comes too late for that.
     RESULT     thrown and SHOOT confirmed: hold the throw, log the round, then IDLE
 
+With main.py --start duel or fist, the round starts from the glove instead:
+
+    WAIT_CHALLENGE -> ACCEPT -> WAIT_FIST -> COUNTING -> LISTENING -> ... -> RESULT -> WAIT_FIST
+
+    WAIT_CHALLENGE  (duel) "Challenge me": wait for the human to beckon, palm up
+                    (glove/beckon.py: the challenge object)
+    ACCEPT          hand.beckon() - "Challenge accepted" - for its
+                    estimated_beckon_time_s()
+    WAIT_FIST       (--start fist begins here) "Make a fist": the glove reads rock
+                    for FIST_HOLD_S
+    COUNTING        the fist was held: the beat source starts counting again
+                    (restart_beats), and the first beat after the fist is beat 1.
+                    COUNTING is IDLE's part; the round goes on as below, and ends
+                    in WAIT_FIST instead of IDLE.
+Until COUNTING every beat-source event is ignored, and so is any stamped before
+the fist. With --start now (the default) it is as before: IDLE.
+
 An abort - no SHOOT in time, a wrong 4th word, or the chant starting again - goes
-from ARMED or THROWING straight back to IDLE. Every transition and every
+from ARMED or THROWING straight back to IDLE (WAIT_FIST). Every transition and every
 fallback is logged.
 
 With a glove (main.py --glove), each poll fuses vision.latest() with
@@ -37,6 +54,7 @@ run() at the bottom is the main loop, with the safety net: whatever happens, the
 hand ends with safe_stop().
 """
 
+import math
 import signal
 import threading
 
@@ -47,6 +65,11 @@ from control.round_log import Round
 from fusion import fused_reading
 
 IDLE, LISTENING, ARMED, THROWING, RESULT = "IDLE", "LISTENING", "ARMED", "THROWING", "RESULT"
+WAIT_CHALLENGE, ACCEPT, WAIT_FIST, COUNTING = "WAIT_CHALLENGE", "ACCEPT", "WAIT_FIST", "COUNTING"
+BEFORE_THE_COUNT = (WAIT_CHALLENGE, ACCEPT, WAIT_FIST)
+FIST_HOLD_S = 0.3  # --start fist/duel: the glove reads rock this long to start the count
+STATUS = {WAIT_CHALLENGE: "Challenge me", ACCEPT: "Challenge accepted",
+          WAIT_FIST: "Make a fist"}  # on the cue line and the camera window
 MIN_PUMP_DOWN_S = 0.1  # the hand's pump goes down for half a beat, never less than this
 READY = {"AUDIO": "say 'rock, paper, scissors, shoot'",  # what to do, per beat source
          "IMU": "pump your fist on each beat, then throw on SHOOT",
@@ -61,12 +84,30 @@ class Game:
     cue: a control.cue.Cue (main.py --cue), or None.
     beat_s: the beat interval if the beat source knows it (the metronome: 60 / bpm);
     otherwise it is measured, from one beat to the next. The hand's pumps go down
-    for half of it."""
+    for half of it.
+    start: "now" (IDLE, as always), "fist" (WAIT_FIST) or "duel" (WAIT_CHALLENGE);
+    fist and duel need the glove, duel also challenge (glove/beckon.Challenge).
+    restart_beats: called at the fist so the beat source counts from beat 1 again
+    (ImuBeats.restart, Metronome.restart), or None."""
 
     def __init__(self, hand, vision, policy, log, config=CONFIG, clock=None, glove=None,
-                 beat_source="AUDIO", judge="camera", cue=None, beat_s=None):
+                 beat_source="AUDIO", judge="camera", cue=None, beat_s=None, start="now",
+                 challenge=None, restart_beats=None):
         if judge != "camera" and glove is None:
             raise ValueError(f"judge {judge!r} needs a glove")
+        if start not in ("now", "fist", "duel"):
+            raise ValueError(f"start must be now, fist or duel, not {start!r}")
+        if start != "now" and glove is None:
+            raise ValueError(f"start {start!r} needs a glove (it reads the fist)")
+        if start == "duel" and challenge is None:
+            raise ValueError("start 'duel' needs a challenge (glove/beckon.Challenge)")
+        self.challenge, self.restart_beats = challenge, restart_beats
+        self.home = IDLE if start == "now" else WAIT_FIST        # between rounds
+        self.ready_state = IDLE if start == "now" else COUNTING  # where beat 1 starts one
+        self.count_from = -math.inf  # beats stamped before this (the fist) are ignored
+        self.fist_since = None       # WAIT_FIST: when the glove began reading rock
+        self.accept_until = None     # ACCEPT: when the hand's beckon is over
+        self.pumps = []              # this count's (human pump t, hand pump sent) pairs
         self.hand, self.vision, self.policy, self.log = hand, vision, policy, log
         self.glove = glove
         self.beat_source = beat_source
@@ -79,7 +120,7 @@ class Game:
         self.fusion = None         # the last poll's fusion.Fused (None without a glove)
         self.cfg = config
         self.clock = clock or Clock()
-        self.state = IDLE
+        self.state = {"now": IDLE, "fist": WAIT_FIST, "duel": WAIT_CHALLENGE}[start]
         self.round = None          # the Round in play, from beat 3 until it is logged
         self.rounds_played = 0
         self.last_beat = None      # when the last beat arrived (for the LISTENING timeout)
@@ -92,6 +133,7 @@ class Game:
         """Put the hand in its idle pose (hand.start() has left it at REST)."""
         if self.cfg.idle_pose == "ready":
             self.hand.ready_pose()
+        self._show_status()
 
     def wait_s(self):
         """How long the main loop may wait for audio before calling tick() again."""
@@ -100,6 +142,8 @@ class Game:
     # ------------------------------------------------------------ audio events
     def handle(self, event):
         """One audio event from audio/sources.py."""
+        if self.state in BEFORE_THE_COUNT or event[1] < self.count_from:
+            return  # --start fist/duel: nothing counts until the fist
         kind = event[0]
         if kind == "beat":
             self._on_beat(*event[1:])
@@ -119,6 +163,8 @@ class Game:
                 return
             self._abort("chant_restarted", f"beat {n} while waiting for SHOOT: "
                                            "the chant started again")
+            if self.state != self.ready_state:
+                return  # --start fist/duel: a new round needs a new fist
             # ...and carry on below, counting this beat in a new round
         if self.state == RESULT:
             self.log.say("IGNORE", f"beat {n}: still showing the last result")
@@ -132,13 +178,16 @@ class Game:
         self._last_beat = (n, t)
         if self.cue is not None:
             self.cue.beat(n)
-        if self.state == IDLE and self.cfg.idle_pose == "rest":
+        if n == 1:
+            self.pumps = []
+        if self.state == self.ready_state and self.cfg.idle_pose == "rest":
             self.hand.ready_pose()  # wake up from REST; the pumping starts on the next beat
         elif n in self.cfg.pump_on_beats:
             self.hand.pump(down_s=self._pump_down_s(n, predicted))
+            self.pumps.append((t, self.clock.now()))  # the human's pump, the hand's
         if n == 3:
             self._arm(predicted)
-        elif self.state == IDLE:
+        elif self.state == self.ready_state:
             self._to(LISTENING, f"beat {n}")
 
     def _pump_down_s(self, n, predicted):
@@ -188,8 +237,14 @@ class Game:
     def tick(self):
         """Run the timers: vision polling, the throw, timeouts, the end of RESULT."""
         now = self.clock.now()
+        if self.state == WAIT_CHALLENGE and self.challenge.update(now):
+            self._accept(now)
+        elif self.state == ACCEPT and now >= self.accept_until:
+            self._to_home("the hand has accepted")
+        elif self.state == WAIT_FIST:
+            self._watch_fist(now)
         if self.state == LISTENING and now - self.last_beat > self.cfg.listen_timeout_ms / 1000:
-            self._to(IDLE, "the chant stopped before beat 3")
+            self._to_home("the chant stopped before beat 3")
         r = self.round
         if r is None:
             return
@@ -206,7 +261,7 @@ class Game:
             self._abort("no_shoot", f"no SHOOT within {self.cfg.shoot_timeout_ms:.0f} ms "
                                     "of the predicted time")
         elif self.state == RESULT and now >= self.result_until:
-            self._to(IDLE, "round over")
+            self._to_home("round over")
             self._go_idle_pose()
             self._close_round(r.result or "unclear")
 
@@ -245,11 +300,49 @@ class Game:
         """
         self.rounds_played += 1
         self.round = Round(self.rounds_played, self.policy.name, pred)
+        human = [t for t, _ in self.pumps]
+        if len(human) > 1:  # the human's tempo, from their pumps this count
+            self.round.human_tempo = (human[-1] - human[0]) / (len(human) - 1)
+        if self.pumps:  # how long after each detected pump the hand's down-stroke began
+            self.round.pump_lag = sum(sent - t for t, sent in self.pumps) / len(self.pumps)
         self.throw_at = None
         self.shoot_at = self._shoot_time(pred)
         self.shoot_cued = False
         self.policy.start_round(pred)
         self._to(ARMED, f"beat 3, SHOOT predicted at {self.log.rel(pred)}")
+
+    # ------------------------------------------------------- before the count
+    def _accept(self, now):
+        """The human beckoned: the hand beckons back."""
+        self.hand.beckon()
+        self.accept_until = now + self.hand.estimated_beckon_time_s()
+        self._to(ACCEPT, "beckoned, palm up")
+        self._show_status()
+
+    def _watch_fist(self, now):
+        """WAIT_FIST: the glove reading rock for FIST_HOLD_S starts the count."""
+        reading = self.glove.latest()
+        if reading is None or reading.shape != "rock":
+            self.fist_since = None
+            return
+        if self.fist_since is None:
+            self.fist_since = now
+        if now - self.fist_since >= FIST_HOLD_S:
+            self.fist_since, self.count_from = None, now
+            if self.restart_beats is not None:
+                self.restart_beats()  # the next pump is beat 1 (the metronome: READY now)
+            self._to(COUNTING, f"fist held {FIST_HOLD_S:g} s: counting")
+            self._show_status()
+
+    def _to_home(self, why):
+        """Back to IDLE, or with --start fist/duel to WAIT_FIST: a fist starts the next."""
+        self._to(self.home, why)
+        self._show_status()
+
+    def _show_status(self):
+        """The state's line on the cue and the window, or none once counting."""
+        if self.cue is not None and self.home != IDLE:
+            self.cue.status(STATUS.get(self.state))
 
     def _shoot_stroke(self, now):
         """The elbow's stroke, timed from the beats to land at SHOOT."""
@@ -333,7 +426,7 @@ class Game:
         self.log.say("ABORT", why)
         if self.cue is not None:
             self.cue.cancelled(why)
-        self._to(IDLE, outcome)
+        self._to_home(outcome)
         self._go_idle_pose()
         self._close_round(outcome)
 
@@ -362,7 +455,7 @@ class Game:
         self.state = state
 
 
-def run(game, audio, hand, vision, log, after_round=None, window=None):
+def run(game, audio, hand, vision, log, after_round=None, window=None, parts=()):
     """The main loop: start the parts, feed audio events to the game, and stop
     everything safely whatever happens. It ends on Ctrl+C, on an error (raised
     again once the hand is safe), or when a recording has ended and the last
@@ -374,7 +467,8 @@ def run(game, audio, hand, vision, log, after_round=None, window=None):
 
     window, if given (main.py --show: a vision.display.CameraWindow), is updated
     each time round the loop, here in the main thread; q in it stops the game
-    as Ctrl+C does."""
+    as Ctrl+C does. parts: anything else with start() and stop() to run alongside
+    (main.py --start duel: the IMU, when it isn't the beat source)."""
     audio_ended = False
     rounds_seen = 0
     try:
@@ -383,6 +477,8 @@ def run(game, audio, hand, vision, log, after_round=None, window=None):
         vision.start()
         if game.glove is not None:
             game.glove.start()
+        for part in parts:
+            part.start()
         audio.start()
         stop = "Ctrl+C, or q in the camera window," if window and window.q_stops else "Ctrl+C"
         log.say("READY", f"{READY.get(game.beat_source, 'play')} ({stop} to stop)")
@@ -411,7 +507,7 @@ def run(game, audio, hand, vision, log, after_round=None, window=None):
         game.interrupt(f"error: {type(e).__name__}")
         raise
     finally:
-        stop_safely(hand, vision, audio, log, game.glove, window)
+        stop_safely(hand, vision, audio, log, game.glove, window, parts)
 
 
 def drop_old_audio(audio):
@@ -425,7 +521,7 @@ def drop_old_audio(audio):
             return True
 
 
-def stop_safely(hand, vision, audio, log, glove=None, window=None):
+def stop_safely(hand, vision, audio, log, glove=None, window=None, parts=()):
     """hand.safe_stop() first - a second Ctrl+C can't interrupt it - then the rest.
     A failing step is logged and the next one still runs."""
     in_main_thread = threading.current_thread() is threading.main_thread()
@@ -434,6 +530,7 @@ def stop_safely(hand, vision, audio, log, glove=None, window=None):
              ("audio.stop", audio.stop)]
     if glove is not None:
         steps.append(("glove.stop", glove.stop))
+    steps += [(f"{type(part).__name__}.stop", part.stop) for part in parts]
     if window is not None:
         steps.append(("window.close", window.close))
     try:

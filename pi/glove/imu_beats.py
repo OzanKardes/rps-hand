@@ -34,8 +34,12 @@ I2C_ERROR_PAUSE_S = 0.01        # after an I2C error, wait this long before tryi
 class ImuBeats:
     """source: anything with read() -> ImuSample and close(): an MPU6500 or a FakeMPU6500."""
 
-    def __init__(self, source, say=print):
-        self.source, self.say = source, say
+    def __init__(self, source, say=print, emit=True):
+        """emit=False: only sample (latest()), no beat events: the palm sensor for
+        main.py --start duel when the beats come from elsewhere."""
+        self.source, self.say, self.emit = source, say, emit
+        self._latest = None            # the newest ImuSample
+        self._restart = False          # restart(): count from beat 1 at the next sample
         self.counter = PumpCounter()
         self.t3 = self.shoot_t = None  # dip 3 and the predicted SHOOT, until SHOOT is seen
         self.events = queue.Queue()
@@ -45,8 +49,23 @@ class ImuBeats:
         self._stop = threading.Event()
         self._thread = None
 
+    def latest(self):
+        """The newest ImuSample (None before the first). Never waits."""
+        return self._latest
+
+    def restart(self):
+        """Count from beat 1 again: the next pump is beat 1 (main.py --start fist/duel,
+        at the fist). Takes effect at the next sample, in the reading thread."""
+        self._restart = True
+
     def step(self, sample):
         """One ImuSample. Returns the events it causes (a list, usually empty)."""
+        self._latest = sample
+        if self._restart:
+            self._restart = False
+            self.counter, self.t3 = PumpCounter(), None
+        if not self.emit:
+            return []
         now = sample.t_ns / 1e9
         events = []
         e = self.counter.update(now, sample.accel[1])

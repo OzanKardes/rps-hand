@@ -39,6 +39,12 @@ class Metronome:
         self.start_t = self.clock.now()
         self.first_beat = self.start_t + READY_BEATS * self.beat_s
 
+    def restart(self):
+        """Start the count again from now: READY now, beat 1 two beats later
+        (main.py --start fist/duel: the metronome starts at the fist)."""
+        self.given = 0
+        self.start()
+
     def stop(self):
         pass
 

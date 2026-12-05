@@ -61,10 +61,11 @@ class ScriptedAudio:
 RING_FAULT = "0.02 V < 0.3 V: sensor disconnected?"
 
 
-def glove_reading(shape, score=0.8, confidence=0.9, t=0.0):
+def glove_reading(shape, score=0.8, confidence=0.9, t=0.0, bends=None):
     """A GloveReading sampled at t (seconds): `shape` gets `score` and the other two
     gestures share the rest. shape "fault": the ring sensor is disconnected, so the
-    scores carry no information (as flex.Glove reports it)."""
+    scores carry no information (as flex.Glove reports it). bends: (index, ring),
+    0 open .. 1 closed (default 0.5 each)."""
     t_ns = math.floor(t * 1e9)  # never a hair after t, so it is never "from the future"
     if shape == "fault":
         faults, scores = {"index": "", "ring": RING_FAULT}, dict(NO_INFORMATION)
@@ -72,14 +73,16 @@ def glove_reading(shape, score=0.8, confidence=0.9, t=0.0):
         faults = {finger: "" for finger in FINGERS}
         scores = {g: score if g == shape else (1 - score) / 2 for g in GESTURES}
     return GloveReading(t_ns, {finger: 1.5 for finger in FINGERS}, faults,
-                        {finger: 0.5 for finger in FINGERS}, {finger: "bent" for finger in FINGERS},
+                        dict(zip(FINGERS, bends or (0.5, 0.5))),
+                        {finger: "bent" for finger in FINGERS},
                         shape, confidence, scores, t_ns, None, None, 200.0)
 
 
 class ScriptedGlove:
     """Stands in for glove.flex.Glove on a SimClock. rows: (time_s, shape, score,
-    confidence), as in glove_reading(). latest() is a fresh sample of the newest row
-    that has started (None before the first), like the real glove's ~200 Hz."""
+    confidence[, (index bend, ring bend)]), as in glove_reading(). latest() is a fresh
+    sample of the newest row that has started (None before the first), like the real
+    glove's ~200 Hz."""
 
     def __init__(self, clock, rows):
         self.clock, self.rows = clock, sorted(rows, key=lambda row: row[0])
@@ -94,7 +97,10 @@ class ScriptedGlove:
     def latest(self):
         now = self.clock.now()
         rows = [row for row in self.rows if row[0] <= now]
-        return glove_reading(*rows[-1][1:], t=now) if rows else None
+        if not rows:
+            return None
+        row = rows[-1]
+        return glove_reading(*row[1:4], t=now, bends=row[4] if len(row) > 4 else None)
 
 
 def chant(start=1.0, gap=0.5, fourth="shoot"):
@@ -119,15 +125,17 @@ def chant(start=1.0, gap=0.5, fourth="shoot"):
 
 
 def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AUDIO",
-              judge="camera", cue=False, quiet=False, beat_s=None, **config_changes):
+              judge="camera", cue=False, quiet=False, beat_s=None, start="now",
+              challenge_from=None, restart_beats=None, **config_changes):
     """A Game with FakeHand, scripted FakeVision and ScriptedAudio on one SimClock.
 
     script: FakeVision rows (time_s, label, confidence); glove_rows: ScriptedGlove
     rows (time_s, shape, score, confidence), or None for no glove (--glove off);
     beat_source: the beats' log label ("IMU" for --beats imu); judge: who judges the
     result (main.py --judge, after "auto" is resolved); cue, quiet: main.py --cue on
-    and --quiet; beat_s: a known beat interval (the metronome's); config_changes:
-    Config fields. Every printed line goes to .lines;
+    and --quiet; beat_s: a known beat interval (the metronome's); start, restart_beats:
+    main.py --start and the beat source's restart; challenge_from(clock, glove): makes
+    the --start duel challenge; config_changes: Config fields. Every printed line goes to .lines;
     each cue line also goes to .cues as (time printed, line).
     """
     config = Config(**{"seed": 1, **config_changes})
@@ -146,7 +154,9 @@ def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AU
     glove = None if glove_rows is None else ScriptedGlove(clock, glove_rows)
     game = Game(hand, vision, make_policy(config, random.Random(config.seed)), log, config, clock,
                 glove=glove, beat_source=beat_source, judge=judge,
-                cue=Cue(out=show, clock=clock) if cue else None, beat_s=beat_s)
+                cue=Cue(out=show, clock=clock) if cue else None, beat_s=beat_s, start=start,
+                challenge=challenge_from(clock, glove) if challenge_from else None,
+                restart_beats=restart_beats)
     audio = ScriptedAudio(clock, audio_items)
     return SimpleNamespace(game=game, hand=hand, vision=vision, glove=glove, log=log, clock=clock,
                            audio=audio, lines=lines, cues=cues, config=config)

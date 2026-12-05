@@ -43,6 +43,7 @@ class HandContract:
                                     ("pump", self.hand.pump, ()),
                                     ("pump(down_s=0.2)", self.hand.pump, (0.2,)),
                                     ("shoot", self.hand.shoot, ()),
+                                    ("beckon", self.hand.beckon, ()),
                                     *[(f"throw({g})", self.hand.throw, (g,)) for g in GESTURES],
                                     ("reset", self.hand.reset, ())]:
             with self.subTest(command=name):
@@ -80,6 +81,9 @@ class HandContract:
         shoot_s = self.hand.estimated_shoot_time_s()
         self.assertIsInstance(shoot_s, float)
         self.assertTrue(0 < shoot_s < 1.5, shoot_s)
+        beckon_s = self.hand.estimated_beckon_time_s()
+        self.assertIsInstance(beckon_s, float)
+        self.assertTrue(0 < beckon_s < 5, beckon_s)
 
     def test_safe_stop_before_start(self):
         self.hand.safe_stop()

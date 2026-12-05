@@ -58,6 +58,9 @@ class FakeHand(Hand):
         seconds = self.estimated_move_time_s(gesture)  # ValueError if not a gesture
         self._move(f"throw({gesture})", gesture, seconds)
 
+    def beckon(self):
+        self._move("beckon", "READY", self.cfg.fake_beckon_s)
+
     def reset(self):
         self._move("reset", "REST", self.cfg.fake_pose_s)
 
@@ -85,3 +88,6 @@ class FakeHand(Hand):
 
     def estimated_shoot_time_s(self):
         return float(self.cfg.fake_shoot_s)
+
+    def estimated_beckon_time_s(self):
+        return float(self.cfg.fake_beckon_s)

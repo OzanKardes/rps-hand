@@ -61,6 +61,12 @@ class Hand(ABC):
         """
 
     @abstractmethod
+    def beckon(self):
+        """The hand beckons back - "challenge accepted" (main.py --start duel): palm up,
+        elbow at the top of the pump, the fingers curl and open twice, then READY.
+        Returns at once; it takes estimated_beckon_time_s()."""
+
+    @abstractmethod
     def reset(self):
         """Stop whatever is in progress and go to REST. Returns at once."""
 
@@ -78,6 +84,10 @@ class Hand(ABC):
         The game plans the throw with this, so measure it. Pure: no hardware access.
         Raises ValueError for anything not in GESTURES.
         """
+
+    @abstractmethod
+    def estimated_beckon_time_s(self):
+        """Seconds from beckon() until the hand is back at READY. Pure: no hardware."""
 
     @abstractmethod
     def estimated_shoot_time_s(self):

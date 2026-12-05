@@ -24,6 +24,12 @@ Files:
   events: beats 1–3 from the pumps, then SHOOT from a 4th dip, or from a wrist
   twist (gyro above 300 deg/s) 0.25–0.9 s after dip 3, never confirmed before
   the predicted SHOOT
+- `beckon.py` – the duel's challenge (`main.py --start duel`): `PalmUp` (the IMU's
+  accel within 35 degrees of the calibrated palm-up vector, held 0.3 s),
+  `Beckon` (while the palm is up, both flex channels bent above 0.6 then open
+  below 0.3, twice within 2.5 s; a curl counts once) and `Challenge`, both on the
+  newest IMU sample and glove reading. The palm vectors come from
+  `tools/calibrate_palm.py`, saved with the finger calibration
 - `fake_glove.py` – `FakeGlove`: plays paper → rock → scissors … with 100–200 ms
   ramps and a little noise, and can fake a fault; the same `read_volts()` as the driver
 - `flex.py` – the logic: calibration, bend, hysteresis, shape, confidence,

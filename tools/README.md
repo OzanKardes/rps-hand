@@ -8,6 +8,11 @@ Files:
   SHOOT metronome; optional mic onsets via `pi/audio/trigger.Trigger`;
   `--headless` for SSH with no monitor (below)
 - `record.py` – laptop-webcam prototype of the recorder (not for the real dataset)
+- `calibrate_palm.py` – for `main.py --start duel`: the glove's IMU accel vector
+  palm down (2 s) and palm up (2 s), averaged and saved in the person's glove
+  calibration (`data/glove_calib/<pid>.json`, the finger calibration kept). They
+  must be at least 70 degrees apart. `python tools/calibrate_palm.py --pid g01`
+  (`--bus 2` by default; `--dry-run` with a pretend IMU)
 - `camera_view.py` – the camera window without the game, for framing the
   scene (on the Pi's screen, or `DISPLAY=:0`): the model's reading, its bars
   and the fps on the live picture; `--no-model` shows the camera only (no

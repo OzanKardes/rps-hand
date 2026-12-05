@@ -30,6 +30,7 @@ returns the newest GloveReading at once (it never waits for the ADC).
 The settings are in config.py; calibrations in data/glove_calib/<pid>.json.
 """
 
+import dataclasses
 import json
 import re
 import statistics
@@ -71,10 +72,13 @@ def fault_in(volts, config=CONFIG):
 
 @dataclass(frozen=True)
 class Calibration:
-    """One person's volts per finger with the hand open and in a fist."""
+    """One person's volts per finger with the hand open and in a fist, and (from
+    tools/calibrate_palm.py) the glove IMU's accel vector, in g, palm down and up."""
     pid: str
     open_v: dict  # {finger: volts}
     fist_v: dict  # {finger: volts}
+    palm_down: tuple | None = None  # (x, y, z)
+    palm_up: tuple | None = None
 
     def bend(self, finger, volts):
         """0.0 = as in the open hand .. 1.0 = as in the fist, clamped to 0..1."""
@@ -113,21 +117,35 @@ def measure(source, seconds, config=CONFIG, now_ns=time.monotonic_ns):
 
 
 def calibration_path(pid, folder=CALIB_DIR):
-    if not re.fullmatch(r"p\d+", pid or ""):
-        raise ValueError(f"participant ID must look like p01, not {pid!r}")
+    if not re.fullmatch(r"[a-z]\d+", pid or ""):
+        raise ValueError(f"participant ID must look like p01 or g01, not {pid!r}")
     return Path(folder) / f"{pid}.json"
 
 
-def save_calibration(cal, folder=CALIB_DIR):
-    """Write data/glove_calib/<pid>.json. Returns its path."""
-    path = calibration_path(cal.pid, folder)
+def _update_file(pid, entries, folder):
+    """Write entries into data/glove_calib/<pid>.json, keeping what else it holds."""
+    path = calibration_path(pid, folder)
     path.parent.mkdir(parents=True, exist_ok=True)
-    data = {"pid": cal.pid, "saved": datetime.now().isoformat(timespec="seconds")}
-    for finger in FINGERS:
-        data[finger] = {"channel": CHANNELS[finger], "open_v": round(cal.open_v[finger], 5),
-                        "fist_v": round(cal.fist_v[finger], 5)}
+    data = json.loads(path.read_text()) if path.exists() else {}
+    data.update({"pid": pid, "saved": datetime.now().isoformat(timespec="seconds"), **entries})
     path.write_text(json.dumps(data, indent=2) + "\n")
     return path
+
+
+def save_calibration(cal, folder=CALIB_DIR):
+    """Write the fingers to data/glove_calib/<pid>.json (a palm calibration already
+    there is kept). Returns its path."""
+    return _update_file(cal.pid, {finger: {"channel": CHANNELS[finger],
+                                           "open_v": round(cal.open_v[finger], 5),
+                                           "fist_v": round(cal.fist_v[finger], 5)}
+                                  for finger in FINGERS}, folder)
+
+
+def save_palm(pid, palm_down, palm_up, folder=CALIB_DIR):
+    """Write the palm-down and palm-up accel vectors (tools/calibrate_palm.py) to
+    data/glove_calib/<pid>.json, keeping the fingers. Returns its path."""
+    return _update_file(pid, {"palm_down": [round(a, 4) for a in palm_down],
+                              "palm_up": [round(a, 4) for a in palm_up]}, folder)
 
 
 def load_calibration(pid, folder=CALIB_DIR, config=CONFIG):
@@ -136,8 +154,13 @@ def load_calibration(pid, folder=CALIB_DIR, config=CONFIG):
         raise FileNotFoundError(f"no calibration for {pid} ({path}). Make one with:  "
                                 f"python tools/glove_live.py calibrate --pid {pid}")
     data = json.loads(path.read_text())
-    return make_calibration(pid, {f: data[f]["open_v"] for f in FINGERS},
-                            {f: data[f]["fist_v"] for f in FINGERS}, config)
+    if not all(f in data for f in FINGERS):
+        raise ValueError(f"{path} has no finger calibration. Make one with:  "
+                         f"python tools/glove_live.py calibrate --pid {pid}")
+    cal = make_calibration(pid, {f: data[f]["open_v"] for f in FINGERS},
+                           {f: data[f]["fist_v"] for f in FINGERS}, config)
+    palm = {k: tuple(data[k]) for k in ("palm_down", "palm_up") if k in data}
+    return dataclasses.replace(cal, **palm)
 
 
 # --- One finger, and how sure ----------------------------------------------------------

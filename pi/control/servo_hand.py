@@ -1,7 +1,9 @@
 """ServoHand: the hand's servos on the PCA9685 (pca9685.py).
 
 Positions are fractions: 0 = open, 1 = closed. calibration.json turns them into
-pulse widths, per servo (tune it with tools/servo_jog.py). For the wrist and the
+pulse widths, per servo (tune it with tools/servo_jog.py). A position can also be
+the name of an extra pulse width in calibration.json: "palm_up" is the wrist's
+palm_up_us, beyond its closed end (RealHand.beckon()). For the wrist and the
 elbow, open and closed are just the two ends of their travel: WRIST_POSES below
 says where the wrist goes in each pose, real_hand.py which end of the elbow is
 "up". The game doesn't use this class directly; RealHand (real_hand.py) turns
@@ -118,10 +120,10 @@ class ServoHand:
         self.move(pose_targets(name), label=f"pose {name}")
 
     def move(self, targets, label=None):
-        """One command: {servo: fraction}, sent in that order. With a label, log how
-        long it took."""
-        for name in targets:
-            self._check(name)  # before anything moves
+        """One command: {servo: fraction or position name}, sent in that order. With a
+        label, log how long it took."""
+        for name, value in targets.items():
+            self._check(name, value)  # before anything moves
         with self._lock:
             self._command += 1
             command = self._command
@@ -134,8 +136,8 @@ class ServoHand:
     def after(self, delay_s, targets, label=None):
         """The second half of the current command: move targets delay_s from now,
         unless a newer command has come in by then (e.g. the pump's up-stroke)."""
-        for name in targets:
-            self._check(name)
+        for name, value in targets.items():
+            self._check(name, value)
         with self._lock:
             command = self._command
         timer = threading.Timer(delay_s, self._write, args=(dict(targets), command, label))
@@ -174,14 +176,19 @@ class ServoHand:
         return self.pulses[name]
 
     def _us(self, name, fraction):
-        """The pulse width for a fraction (clamped to 0..1) of this servo's travel."""
-        fraction = max(0.0, min(1.0, fraction))
+        """The pulse width for a fraction (clamped to 0..1) of this servo's travel, or
+        for a named position (e.g. "palm_up": the servo's palm_up_us)."""
         c = self.cal[name]
+        if isinstance(fraction, str):
+            return c[f"{fraction}_us"]
+        fraction = max(0.0, min(1.0, fraction))
         return c["open_us"] + fraction * (c["closed_us"] - c["open_us"])
 
-    def _check(self, name):
+    def _check(self, name, value=0.0):
         if name not in self.cal:
             raise ValueError(f"not a servo: {name!r} (expected one of {tuple(self.cal)})")
+        if isinstance(value, str) and f"{value}_us" not in self.cal[name]:
+            raise ValueError(f"{name} has no {value}_us in calibration.json")
 
 
 if __name__ == "__main__":

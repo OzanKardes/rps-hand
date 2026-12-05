@@ -18,6 +18,7 @@ from control.servo_hand import FINGERS, POSES, SERVOS, WRIST_POSES, ServoHand
 from tests.test_hand_contract import HandContract
 
 CAL = {name: {"channel": ch, "open_us": 1000, "closed_us": 2000} for ch, name in enumerate(SERVOS)}
+CAL["wrist"]["palm_up_us"] = 2900  # beckon(): a named position, past closed_us
 ELBOW = CAL["elbow"]["channel"]
 WRIST = CAL["wrist"]["channel"]
 

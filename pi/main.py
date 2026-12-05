@@ -15,6 +15,8 @@ Run from the repo root with the venv active:
     python pi/main.py --beats imu-fake                 # beats from (fake) arm pumps, no mic
     python pi/main.py --beats metronome --bpm 100      # the hand counts the rounds itself
     python pi/main.py --beats metronome --quiet        # only the cue (ROCK ... SHOOT!) and results
+    python pi/main.py --start duel --beats imu --glove live --glove-pid g01
+        # the human beckons, palm up; the hand beckons back; each fist starts a count
 
 Each part is chosen with a flag. The real ones are only imported when their flag
 asks for them, so swapping a real part in means writing its file and passing the
@@ -91,6 +93,12 @@ def parse_args():
                     help="show ROCK, PAPER and SCISSORS big, with a beep, on each beat the game "
                          "counts, SHOOT! at the predicted SHOOT time, and the result after each "
                          "round (control/cue.py). Default: on with --beats metronome, else off")
+    ap.add_argument("--start", choices=["duel", "fist", "now"], default="now",
+                    help="how a round starts. duel: the human beckons the hand, palm up "
+                         "(glove/beckon.py), the hand beckons back, then a fist held 0.3 s "
+                         "starts each count; fist: straight to the fist; now: the first beat, "
+                         "as always (default). duel and fist need --glove live; duel also the "
+                         "glove's IMU and its palm calibration (tools/calibrate_palm.py)")
     ap.add_argument("--quiet", action="store_true",
                     help="hide the log lines, so only the cue, the results and errors show")
     ap.add_argument("--stream", action="store_true",
@@ -113,7 +121,10 @@ def parse_args():
             ap.error("--show needs a screen, and there is none here (no DISPLAY or "
                      "WAYLAND_DISPLAY): run it on the Pi's desktop, or over SSH with "
                      "DISPLAY=:0 python pi/main.py ...")
-    args.cue = args.cue or ("on" if args.beats == "metronome" else "off")
+    if args.start != "now" and args.glove != "live":
+        ap.error(f"--start {args.start} needs the glove, which reads the fist: add "
+                 "--glove live --glove-pid <pid>")
+    args.cue = args.cue or ("on" if args.beats == "metronome" or args.start != "now" else "off")
     if args.quiet and args.cue == "off":
         ap.error("--quiet hides everything but the cue, and the cue is off: add --cue on")
     if args.audio is not None and args.beats != "audio":
@@ -230,16 +241,17 @@ def make_glove(args, config):
 
 
 def make_imu(args):
-    """The IMU for --beats imu or imu-fake (None for the other beat sources).
-    Stops with a hint if --beats imu finds no MPU-6500."""
-    if args.beats not in ("imu", "imu-fake"):
+    """The IMU for --beats imu or imu-fake, or for --start duel's palm-up (None
+    otherwise). Stops with a hint if the MPU-6500 isn't there."""
+    if args.beats not in ("imu", "imu-fake") and args.start != "duel":
         return None
     from glove.mpu6500 import MPU6500, FakeMPU6500
     if args.beats == "imu-fake":
         return FakeMPU6500(pump_axis="y", pump_g=2.5)
     imu = MPU6500(bus=GLOVE_BUS)
     if imu.dry_run:
-        sys.exit("--beats imu: no MPU-6500 to read here (see above). "
+        need = "--beats imu" if args.beats == "imu" else "--start duel (palm up)"
+        sys.exit(f"{need}: no MPU-6500 to read here (see above). "
                  "For a dry run use --beats imu-fake")
     return imu
 
@@ -249,7 +261,7 @@ def make_beats(args, imu, clock, say):
     if args.beats == "metronome":
         from control.metronome import Metronome
         return Metronome(args.bpm, args.round_gap_s, clock)
-    if imu is not None:
+    if args.beats in ("imu", "imu-fake"):
         from glove.imu_beats import ImuBeats
         return ImuBeats(imu, say)
     if args.audio == ["live"]:
@@ -264,6 +276,9 @@ def main():
     config = dataclasses.replace(CONFIG, policy=args.policy)
     glove = make_glove(args, config)  # first: it may stop with a hint
     imu = make_imu(args)              # this too
+    if args.start == "duel" and glove.cal.palm_up is None:
+        sys.exit(f"--start duel: {glove.cal.pid} has no palm calibration. Make one with:  "
+                 f"python tools/calibrate_palm.py --pid {glove.cal.pid}")
     clock = Clock()
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
     csv_path = REPO / config.log_dir / f"game_{stamp}.csv"
@@ -277,8 +292,19 @@ def main():
     cue = None  # the window shows the cue even when it isn't printed (--cue off)
     if args.cue == "on" or args.show or args.stream:
         cue = Cue(clock=clock) if args.cue == "on" else Cue(out=None, clock=clock)
+    challenge, parts = None, []  # --start duel: the beckon, and the IMU sampler if separate
+    if args.start == "duel":
+        from glove.beckon import Challenge
+        from glove.imu_beats import ImuBeats
+        palm = beats if isinstance(beats, ImuBeats) else ImuBeats(
+            imu, lambda message: log.say("PALM", message), emit=False)
+        if palm is not beats:
+            parts.append(palm)
+        challenge = Challenge(palm, glove, glove.cal.palm_up)
     game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source,
-                judge=args.judge, cue=cue, beat_s=beat_interval_s(args))
+                judge=args.judge, cue=cue, beat_s=beat_interval_s(args), start=args.start,
+                challenge=challenge,
+                restart_beats=getattr(beats, "restart", None) if args.start != "now" else None)
 
     # Count time from here: vision and the beats start right after this (inside run()),
     # so with --audio file the printed times match the times in the recording.
@@ -288,9 +314,9 @@ def main():
     beats_name = args.beats + {"audio": f" ({' '.join(args.audio)})",
                                "metronome": f" ({args.bpm:g} bpm, {args.round_gap_s:g} s gap)",
                                }.get(args.beats, "")
-    log.say("START", f"vision {vision_name}, hand {args.hand}, beats {beats_name}, "
-                     f"glove {glove_name}, judge {args.judge}, cue {args.cue}, "
-                     f"policy {config.policy}")
+    log.say("START", f"start {args.start}, vision {vision_name}, hand {args.hand}, "
+                     f"beats {beats_name}, glove {glove_name}, judge {args.judge}, "
+                     f"cue {args.cue}, policy {config.policy}")
     log.say("START", f"timing log: {csv_path}")
     window = None
     if args.show or args.stream:
@@ -318,7 +344,8 @@ def main():
         log.say("START", f"play test for {args.person}: after each round, type what you threw")
     try:
         run(game, beats, hand, vision, log,
-            after_round=play_test.after_round if play_test else None, window=window)
+            after_round=play_test.after_round if play_test else None, window=window,
+            parts=parts)
         if not args.quiet:
             log.out(f"{len(log.rounds)} rounds logged to {csv_path}")
     finally:

@@ -28,9 +28,9 @@ def show(line):
     print(line, flush=True)  # flushed, so it shows now even when the output is piped
 
 
-def big(word):
+def big(word, bell=True):
     """word as a big cue line, with the bell: "==  R O C K  ==" (WIDTH wide) + \\a."""
-    return f"  {' '.join(word)}  ".center(WIDTH, "=") + "\a"
+    return f"  {' '.join(word)}  ".center(WIDTH, "=") + ("\a" if bell else "")
 
 
 class Cue:
@@ -38,14 +38,22 @@ class Cue:
         self.out, self.clock = out, clock or Clock()
         self.word = self.word_until = None  # the last big word, and until when it is current
         self.result_line = None             # the last round's result line
+        self.status_text = None             # --start fist/duel: "Make a fist", ... or None
 
     def current(self):
         """The big word while it is current: from its cue until the next cue line (the
         next word, or the round's result), at most CUE_HOLD_S (READY: until beat 1).
-        Otherwise None."""
+        Otherwise the status ("Make a fist", ...), or None."""
         if self.word is None or self.clock.now() > self.word_until:
-            return None
+            return self.status_text
         return self.word
+
+    def status(self, text):
+        """--start fist/duel: the state, as a big line (no bell) shown until the next;
+        None clears it (the count has begun)."""
+        if text is not None and text != self.status_text:
+            self._print(big(text.upper(), bell=False))
+        self.status_text = text
 
     def ready(self, beat_1):
         """The next round's beat 1 comes at beat_1 (known with the metronome): READY."""
