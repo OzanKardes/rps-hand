@@ -36,11 +36,12 @@ class Hand(ABC):
         """Go to READY. Returns at once."""
 
     @abstractmethod
-    def pump(self, hold_down=False):
-        """One elbow pump in time with a beat: down and back up to READY. With
-        hold_down (beat 3, the pump just before SHOOT) down only: the elbow stays down
-        until the next command lifts it - the throw, or ready_pose() if the round ends
-        without one. Returns at once."""
+    def pump(self, hold_down=False, down_s=None):
+        """One elbow pump in time with a beat: down and back up to READY, the up-stroke
+        down_s after the down-stroke (the game passes half a beat; None: the hand's
+        own default). With hold_down (beat 3, the pump just before SHOOT) down only:
+        the elbow stays down until the next command lifts it - the throw, or
+        ready_pose() if the round ends without one. Returns at once."""
 
     @abstractmethod
     def throw(self, gesture):

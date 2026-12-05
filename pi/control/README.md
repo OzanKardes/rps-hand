@@ -54,7 +54,8 @@ Files:
      no SHOOT by pred + 400 ms | wrong 4th word | the chant starts again (beat 1-3)
 ```
 
-The hand pumps on beats 1–3. Beat 3's pump stays down (`pump(hold_down=True)`),
+The hand pumps on beats 1–3, each going down for half a beat (`down_s`: from the
+metronome's bpm, or the time between the last two beats; at least 0.1 s). Beat 3's pump stays down (`pump(hold_down=True)`),
 so the throw, which ends with the elbow up, is the upward swing; if the round
 ends without a throw, the idle pose lifts the elbow. `pred` is the SHOOT time predicted at beat 3: the
 start of the vowel of "shoot" (its "sh" starts ~150 ms earlier). On the laptop
@@ -233,9 +234,9 @@ The wrist moves in the same command as the fingers (`WRIST_POSES` in
 |---|---|---|---|
 | `start()` | once, at startup | set up PWM, power the servos, go to REST | when ready (may block) |
 | `ready_pose()` | after `start()` and at the end of each round | go to READY | at once |
-| `pump()` | on beats 1 and 2 of the chant | elbow down and back up to READY, one stroke | at once |
+| `pump(down_s=None)` | on beats 1 and 2 of the chant | elbow down and back up to READY, one stroke; the up-stroke `down_s` after the down-stroke (the game passes half a beat; `None`: `PUMP_DOWN_S`) | at once |
 | `pump(hold_down=True)` | on beat 3, the pump just before SHOOT | elbow down only: it stays down until the next command lifts it (the throw, or `ready_pose()` if the round ends without one) | at once |
-| `throw(g)` | when the game commits, around SHOOT | from beat 3's held-down pump: elbow up while fingers + wrist form `g` (`"rock"`, `"paper"` or `"scissors"`); `ValueError` for anything else | at once |
+| `throw(g)` | when the game commits, around SHOOT | from beat 3's held-down pump: elbow up while fingers + wrist form `g` (`"rock"`, `"paper"` or `"scissors"`); `ValueError` for anything else. `RealHand` starts the elbow first and the fingers and wrist `ELBOW_SWING_S - MOVE_TIME_S[g]` later (a timer a newer command cancels), so both finish together | at once |
 | `reset()` | end of round, only if `idle_pose = "rest"` | stop what's in progress, go to REST | at once |
 | `safe_stop()` | on exit, Ctrl+C or any error | go to REST, wait until still, then stop the PWM (or hold) | only once the hand is still |
 | `estimated_move_time_s(g)` | at every throw, to plan the timing | seconds from `throw(g)` until `g` is fully formed and the elbow up, starting from beat 3's held-down pump (`RealHand`: the slower of the fingers, `MOVE_TIME_S`, and the elbow's swing, `ELBOW_SWING_S`) | a float, no hardware access |

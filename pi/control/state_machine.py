@@ -42,6 +42,7 @@ from control.round_log import Round
 from fusion import fused_reading
 
 IDLE, LISTENING, ARMED, THROWING, RESULT = "IDLE", "LISTENING", "ARMED", "THROWING", "RESULT"
+MIN_PUMP_DOWN_S = 0.1  # the hand's pump goes down for half a beat, never less than this
 READY = {"AUDIO": "say 'rock, paper, scissors, shoot'",  # what to do, per beat source
          "IMU": "pump your fist on each beat, then throw on SHOOT",
          "METRO": "the hand counts ROCK, PAPER, SCISSORS: throw on SHOOT!"}
@@ -52,10 +53,13 @@ class Game:
     glove: a glove.flex.Glove (anything with latest(), start() and stop()), or None.
     beat_source: how beats and SHOOT are labelled in the log: "AUDIO", "IMU" or "METRO".
     judge: who judges the human's throw: "camera", "glove" or "fused" (needs a glove).
-    cue: a control.cue.Cue (main.py --cue), or None."""
+    cue: a control.cue.Cue (main.py --cue), or None.
+    beat_s: the beat interval if the beat source knows it (the metronome: 60 / bpm);
+    otherwise it is measured, from one beat to the next. The hand's pumps go down
+    for half of it."""
 
     def __init__(self, hand, vision, policy, log, config=CONFIG, clock=None, glove=None,
-                 beat_source="AUDIO", judge="camera", cue=None):
+                 beat_source="AUDIO", judge="camera", cue=None, beat_s=None):
         if judge != "camera" and glove is None:
             raise ValueError(f"judge {judge!r} needs a glove")
         self.hand, self.vision, self.policy, self.log = hand, vision, policy, log
@@ -64,6 +68,9 @@ class Game:
         self.judge = judge
         self.cue = cue
         self.shoot_cued = False    # SHOOT! shown for the round in play
+        self.beat_s = beat_s       # known beat interval, or None: measured_s
+        self.measured_s = None     # the last interval between consecutive beats
+        self._last_beat = None     # (n, t) of the last beat counted
         self.fusion = None         # the last poll's fusion.Fused (None without a glove)
         self.cfg = config
         self.clock = clock or Clock()
@@ -114,16 +121,24 @@ class Game:
             self.log.say("IGNORE", f"beat {n} outside a round")
             return
         self.last_beat = self.clock.now()
+        if self._last_beat is not None and n == self._last_beat[0] + 1:
+            self.measured_s = t - self._last_beat[1]
+        self._last_beat = (n, t)
         if self.cue is not None:
             self.cue.beat(n)
         if self.state == IDLE and self.cfg.idle_pose == "rest":
             self.hand.ready_pose()  # wake up from REST; the pumping starts on the next beat
         elif n in self.cfg.pump_on_beats:
-            self.hand.pump(hold_down=n == 3)  # beat 3 stays down: the throw swings it up
+            self.hand.pump(hold_down=n == 3, down_s=self._pump_down_s())  # beat 3 stays down
         if n == 3:
             self._arm(predicted)
         elif self.state == IDLE:
             self._to(LISTENING, f"beat {n}")
+
+    def _pump_down_s(self):
+        """Half a beat (never under MIN_PUMP_DOWN_S), or None before any beat is known."""
+        beat = self.beat_s or self.measured_s
+        return None if beat is None else max(MIN_PUMP_DOWN_S, beat / 2)
 
     def _on_shoot(self, t, detected_at):
         cue = {"AUDIO": "its 'sh' started", "IMU": "seen"}.get(self.beat_source, "at")

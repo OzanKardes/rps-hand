@@ -174,6 +174,12 @@ def min_round_gap_s(hand):
     return (CONFIG.deadline_ms + CONFIG.result_hold_ms) / 1000 + max(move_s.values())
 
 
+def beat_interval_s(args):
+    """The beat interval when the beat source knows it (the metronome), else None: the
+    game then measures it from one beat to the next."""
+    return 60 / args.bpm if args.beats == "metronome" else None
+
+
 def make_hand(args, config, clock, say):
     if args.hand == "real":
         from control.real_hand import RealHand
@@ -272,7 +278,7 @@ def main():
     if args.cue == "on" or args.show or args.stream:
         cue = Cue(clock=clock) if args.cue == "on" else Cue(out=None, clock=clock)
     game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source,
-                judge=args.judge, cue=cue)
+                judge=args.judge, cue=cue, beat_s=beat_interval_s(args))
 
     # Count time from here: vision and the beats start right after this (inside run()),
     # so with --audio file the printed times match the times in the recording.

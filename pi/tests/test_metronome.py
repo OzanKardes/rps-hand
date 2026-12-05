@@ -8,6 +8,7 @@ import contextlib
 import io
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest import mock
 
 import main
@@ -103,6 +104,21 @@ class ThroughTheGame(unittest.TestCase):
 
         with_ready, without = moves(lambda metro: metro), moves(WithoutReady)
         self.assertEqual(with_ready, without)  # the same moves at the same times
+
+
+class PumpSpeed(unittest.TestCase):
+    def test_down_for_half_a_beat_at_90_120_and_150_bpm(self):
+        for bpm in (90, 120, 150):
+            with self.subTest(bpm=bpm):
+                args = SimpleNamespace(beats="metronome", bpm=bpm)
+                g = make_game([(0.9, "rock", 0.95)], [], beat_source="METRO",
+                              beat_s=main.beat_interval_s(args))  # as main.py makes the game
+                play_metronome(g, Metronome(bpm=bpm, clock=g.clock))
+                self.assertEqual([round(down_s, 9) for _, _, down_s in g.hand.pumps],
+                                 [round(30 / bpm, 9)] * 3)  # beats 1, 2 and 3
+
+    def test_measured_for_the_other_beat_sources(self):
+        self.assertIsNone(main.beat_interval_s(SimpleNamespace(beats="imu", bpm=120)))
 
 
 class GapFlag(unittest.TestCase):

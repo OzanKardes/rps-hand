@@ -42,6 +42,7 @@ class HandContract:
         for name, command, args in [("ready_pose", self.hand.ready_pose, ()),
                                     ("pump", self.hand.pump, ()),
                                     ("pump(hold_down=True)", self.hand.pump, (True,)),
+                                    ("pump(down_s=0.2)", self.hand.pump, (False, 0.2)),
                                     *[(f"throw({g})", self.hand.throw, (g,)) for g in GESTURES],
                                     ("reset", self.hand.reset, ())]:
             with self.subTest(command=name):

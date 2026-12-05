@@ -4,9 +4,12 @@ Each game command becomes one ServoHand command (servo_hand.py), which sends
 pulses to the PCA9685 board. The spec is "Hand interface spec" in
 control/README.md. In brief:
   - Every command except start() and safe_stop() starts the motion and returns
-    at once. The pump's up-stroke is sent later by a timer - except on beat 3:
+    at once. The pump's up-stroke is sent later by a timer, down_s after the
+    down-stroke (the game passes half a beat) - except on beat 3:
     pump(hold_down=True) leaves the elbow down, and the throw (elbow up) is the
     upward swing.
+  - A throw starts the elbow first and the fingers and wrist late enough that
+    both finish together: ELBOW_SWING_S - MOVE_TIME_S[g] later, by a timer.
   - A new command replaces the one in progress, and cancels a pending up-stroke
     (ServoHand's "last command wins" counter).
   - safe_stop() never raises, and returns once the hand is at REST with the PWM cut.
@@ -31,15 +34,16 @@ from control.servo_hand import ServoHand, pose_targets
 # The elbow, as a fraction of its calibrated travel (0 = open_us, 1 = closed_us).
 ELBOW_UP = 0.0
 ELBOW_DOWN = 1.0
-PUMP_DOWN_S = 0.3    # pump(): elbow down, then back up this long after: time for a full swing
-ELBOW_SWING_S = 0.3  # TODO measure: seconds for the elbow to swing from down to up
+PUMP_DOWN_S = 0.3    # pump(): elbow down, then back up this long after, unless given down_s
+ELBOW_SWING_S = 0.3  # TODO measure on the arm: seconds for the elbow to swing from down to up
 SETTLE_S = 0.5       # start() / safe_stop(): no position feedback, so wait this long to be still
 STAGGER_MS = 0       # space out the servos of each command (spreads current spikes); 0 = off
 # TODO measure (rule 4 in the README): seconds from throw(g) until the fingers and wrist
 # have formed g, e.g. from slow-motion video, with the STAGGER_MS you play with.
 MOVE_TIME_S = {"rock": 0.20, "paper": 0.25, "scissors": 0.25}
-# A throw starts from beat 3's pump, held down: the fingers form g while the elbow
-# swings up, so it has landed once both are done (estimated_move_time_s).
+# A throw starts from beat 3's pump, held down: the elbow swings up, and the fingers
+# start late enough to form g as it arrives (or with it, if they are slower), so it
+# has landed once both are done (estimated_move_time_s).
 THROW_TIME_S = {g: max(s, ELBOW_SWING_S) for g, s in MOVE_TIME_S.items()}
 
 
@@ -66,24 +70,35 @@ class RealHand(Hand):
         if self.servos is None:
             self.servos = ServoHand(stagger_ms=STAGGER_MS, say=self.say)
         self.started = True
+        self.say(f"ELBOW_SWING_S {ELBOW_SWING_S:g} s (still to be measured on the arm): throws "
+                 + ", ".join(f"{g} {s:g} s" for g, s in THROW_TIME_S.items()))
         self.servos.move(REST, "start: REST")
         self._wait_until_still()
 
     def ready_pose(self):
         self._move(READY, "ready_pose")
 
-    def pump(self, hold_down=False):
+    def pump(self, hold_down=False, down_s=None):
         self._move(_targets("rock", ELBOW_DOWN), "pump down, held" if hold_down else "pump down")
         if hold_down:
             return  # beat 3: the next command lifts the elbow (the throw, or ready_pose)
         # The up-stroke is the second half of this command: a newer command before
         # then (a throw, safe_stop) cancels it, so the elbow can't jump back up.
-        self.servos.after(PUMP_DOWN_S, {"elbow": ELBOW_UP}, "pump up")
+        self.servos.after(PUMP_DOWN_S if down_s is None else down_s, {"elbow": ELBOW_UP},
+                          "pump up")
 
     def throw(self, gesture):
         if gesture not in GESTURES:
             raise ValueError(f"not a gesture: {gesture!r} (expected one of {GESTURES})")
-        self._move(_targets(gesture, ELBOW_UP), f"throw {gesture}")   # 4 Dec: throw with the elbow up (was ELBOW_DOWN)
+        # The elbow swings up first (4 Dec: throws end with the elbow up); the fingers and
+        # wrist start late enough to finish with it. Like the pump's up-stroke, that second
+        # half is dropped if a newer command comes in first.
+        delay = max(0.0, ELBOW_SWING_S - MOVE_TIME_S[gesture])
+        if delay == 0:
+            self._move(_targets(gesture, ELBOW_UP), f"throw {gesture}")
+            return
+        self._move({"elbow": ELBOW_UP}, f"throw {gesture}: elbow")
+        self.servos.after(delay, pose_targets(gesture), f"throw {gesture}: fingers")
 
     def reset(self):
         self._move(REST, "reset")

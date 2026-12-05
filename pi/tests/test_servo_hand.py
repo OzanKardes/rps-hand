@@ -262,6 +262,23 @@ class TestRealHandPump(unittest.TestCase):
                 self.assertEqual(self.hand.estimated_move_time_s(g),
                                  max(MOVE_TIME_S[g], ELBOW_SWING_S))
 
+    def test_the_up_stroke_comes_down_s_after_the_down_stroke(self):
+        for down_s in (0.1, 0.25):
+            with self.subTest(down_s=down_s):
+                t = time.monotonic()
+                self.hand.pump(down_s=down_s)
+                time.sleep(down_s + 0.1)
+                down, up = [when for when, ch, _ in self.rec.writes if ch == ELBOW and when >= t]
+                self.assertAlmostEqual(up - down, down_s, delta=0.02)
+
+    def test_start_says_the_elbow_swing(self):
+        lines = []
+        hand = RealHand(ServoHand(CAL, say=quiet, driver=Recorder()), settle_s=0.01,
+                        say=lines.append)
+        hand.start()
+        hand.safe_stop()
+        self.assertTrue(lines[0].startswith(f"ELBOW_SWING_S {ELBOW_SWING_S:g} s"), lines[0])
+
     def test_pump_then_safe_stop_never_lifts_the_elbow(self):
         self.hand.pump()
         t = time.monotonic()
@@ -271,8 +288,45 @@ class TestRealHandPump(unittest.TestCase):
         self.assertEqual(self.rec.writes[-1][1:], (None, None))  # and the last write: PWM off
 
 
+class TestRealHandThrow(unittest.TestCase):
+    """A throw from beat 3's held-down pump: the elbow first, the fingers and wrist late
+    enough that both finish together."""
+
+    def setUp(self):
+        self.rec = Recorder()
+        self.hand = RealHand(ServoHand(CAL, say=quiet, driver=self.rec), settle_s=0.01, say=quiet)
+        self.hand.start()
+
+    def tearDown(self):
+        self.hand.safe_stop()
+
+    def test_elbow_first_then_both_finish_together(self):
+        for g in GESTURES:
+            with self.subTest(gesture=g):
+                self.hand.pump(hold_down=True)
+                t = time.monotonic()
+                self.hand.throw(g)
+                time.sleep(ELBOW_SWING_S - MOVE_TIME_S[g] + 0.1)
+                writes = [(when, ch) for when, ch, _ in self.rec.writes if when >= t]
+                self.assertEqual(writes[0][1], ELBOW)  # the elbow's command comes first
+                fingers = [when for when, ch in writes[1:]]
+                self.assertEqual(len(fingers), len(SERVOS) - 1)  # then the wrist and fingers
+                self.assertAlmostEqual(writes[0][0] + ELBOW_SWING_S,  # the elbow arrives...
+                                       min(fingers) + MOVE_TIME_S[g],  # ...as the fingers do
+                                       delta=0.02)
+
+    def test_a_newer_command_cancels_the_late_fingers(self):
+        t = time.monotonic()
+        self.hand.throw("paper")  # the wrist would open 50 ms later...
+        self.hand.ready_pose()    # ...but this comes first
+        time.sleep(ELBOW_SWING_S - MOVE_TIME_S["paper"] + 0.1)
+        wrist = [us for when, ch, us in self.rec.writes if ch == WRIST and when >= t]
+        self.assertEqual(wrist, [CAL["wrist"]["closed_us"]])  # ready_pose's only
+
+
 class TestRealHandWrist(unittest.TestCase):
-    """The game's commands move the wrist with the fingers and the elbow, in one command."""
+    """The game's commands move the wrist with the fingers and the elbow (a throw: the
+    elbow first, then the wrist and fingers)."""
 
     def setUp(self):
         self.rec = Recorder()
@@ -293,7 +347,12 @@ class TestRealHandWrist(unittest.TestCase):
     def test_each_throw_moves_the_wrist(self):
         for gesture in GESTURES:
             with self.subTest(gesture=gesture):
-                self.assertEqual(set(self.one_command(self.hand.throw, gesture)), set(SERVOS))
+                with mock.patch.object(self.servos, "after", wraps=self.servos.after) as after:
+                    first = self.one_command(self.hand.throw, gesture)
+                delay, later = after.call_args.args[:2]
+                self.assertEqual(list(first), ["elbow"])
+                self.assertEqual(set(first) | set(later), set(SERVOS))
+                time.sleep(delay + 0.05)
                 self.assertEqual(self.rec.last(WRIST), CAL["wrist"][EXPECTED_WRIST[gesture]])
 
     def test_ready_and_reset_close_the_wrist(self):

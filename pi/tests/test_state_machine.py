@@ -252,6 +252,25 @@ class IdlePose(unittest.TestCase):
                           "reset", "safe_stop", "release"])
 
 
+class PumpSpeed(unittest.TestCase):
+    """The pumps go down for half a beat, measured from one beat to the next."""
+
+    def test_half_the_time_between_the_last_two_beats(self):
+        items, _, _ = chant(gap=0.5)
+        later, _, _ = chant(start=5.0, gap=0.4)  # a second round, faster
+        g = make_game([FIST], items + later)
+        play(g)
+        self.assertEqual([None if d is None else round(d, 9) for _, _, d in g.hand.pumps],
+                         [None, 0.25, 0.25,   # beat 1: nothing measured yet
+                          0.25, 0.2, 0.2])    # beat 1 keeps the last tempo until beat 2
+
+    def test_never_less_than_0_1_s(self):
+        items, _, _ = chant(gap=0.15)
+        g = make_game([FIST], items)
+        play(g)
+        self.assertEqual([d for _, _, d in g.hand.pumps], [None, 0.1, 0.1])
+
+
 class HoldDown(unittest.TestCase):
     """Beat 3's pump stays down, so the throw is the upward swing."""
 

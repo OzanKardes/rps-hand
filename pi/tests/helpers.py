@@ -119,14 +119,15 @@ def chant(start=1.0, gap=0.5, fourth="shoot"):
 
 
 def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AUDIO",
-              judge="camera", cue=False, quiet=False, **config_changes):
+              judge="camera", cue=False, quiet=False, beat_s=None, **config_changes):
     """A Game with FakeHand, scripted FakeVision and ScriptedAudio on one SimClock.
 
     script: FakeVision rows (time_s, label, confidence); glove_rows: ScriptedGlove
     rows (time_s, shape, score, confidence), or None for no glove (--glove off);
     beat_source: the beats' log label ("IMU" for --beats imu); judge: who judges the
     result (main.py --judge, after "auto" is resolved); cue, quiet: main.py --cue on
-    and --quiet; config_changes: Config fields. Every printed line goes to .lines;
+    and --quiet; beat_s: a known beat interval (the metronome's); config_changes:
+    Config fields. Every printed line goes to .lines;
     each cue line also goes to .cues as (time printed, line).
     """
     config = Config(**{"seed": 1, **config_changes})
@@ -145,7 +146,7 @@ def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AU
     glove = None if glove_rows is None else ScriptedGlove(clock, glove_rows)
     game = Game(hand, vision, make_policy(config, random.Random(config.seed)), log, config, clock,
                 glove=glove, beat_source=beat_source, judge=judge,
-                cue=Cue(out=show, clock=clock) if cue else None)
+                cue=Cue(out=show, clock=clock) if cue else None, beat_s=beat_s)
     audio = ScriptedAudio(clock, audio_items)
     return SimpleNamespace(game=game, hand=hand, vision=vision, glove=glove, log=log, clock=clock,
                            audio=audio, lines=lines, cues=cues, config=config)
