@@ -43,7 +43,7 @@ def parse_args():
     ap.add_argument("mode", nargs="?", choices=["live", "calibrate"], default="live",
                     help="live (default) or calibrate")
     ap.add_argument("--pid", help="participant ID, e.g. p01 (as in tools/record_pi.py)")
-    ap.add_argument("--bus", type=int, default=1, help="I2C bus number (default 1)")
+    ap.add_argument("--bus", type=int, default=2, help="I2C bus number (default 2, the glove's own bus)")
     ap.add_argument("--dry-run", action="store_true", help="use the fake glove, not the ADC")
     ap.add_argument("--fault", action="store_true",
                     help="dry run: the ring sensor disconnects for 2 s in every 6 s")

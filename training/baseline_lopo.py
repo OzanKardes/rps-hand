@@ -313,8 +313,8 @@ def main():
     print(f"Loading {RAW} ({', '.join(chosen)}) and computing HOG features...")
     corrections = load_corrections()
     clips, X = load_clips(corrections=corrections, persons=chosen)
-    loaded = people.table([(c[0], c[1]) for c in clips], LABELS)
-    print("Clips loaded, per person and label:\n" + "\n".join(loaded))
+    loaded_table = people.table([(c[0], c[1]) for c in clips], LABELS)
+    print("Clips loaded, per person and label:\n" + "\n".join(loaded_table))
     persons = np.array([c[0] for c in clips])
     y = np.array([LABELS.index(c[1]) for c in clips])
     loaded = time.time()
@@ -322,7 +322,7 @@ def main():
     rng = np.random.default_rng(SEED)
     results = {}
     for window in WINDOWS:
-        print(f"  window {window_name(window)}: 4 folds, plus {N_SHUFFLES} shuffled runs...")
+        print(f"  window {window_name(window)}: {len(set(persons))} folds, plus {N_SHUFFLES} shuffled runs...")
         results[window] = (lopo(X, y, persons, window),
                            [lopo(X, y, persons, window, rng) for _ in range(N_SHUFFLES)])
 
@@ -331,7 +331,7 @@ def main():
     lines = ["=" * 78,
              "VISION BASELINE: HOG + logistic regression, leave one person out",
              f"Run {datetime.now():%Y-%m-%d %H:%M} with {python_line()}",
-             f"Data: {len(clips)} clips ({counts}); {per_class}", *loaded,
+             f"Data: {len(clips)} clips ({counts}); {per_class}", *loaded_table,
              f"Label corrections ({CORRECTIONS.relative_to(REPO)}): "
              + (", ".join(f"{f} -> {new}" for f, new in corrections.items()) or "none"),
              f"Each clip: one frame every 20 ms from SHOOT {TIMES[0]:+.1f} s to {TIMES[-1]:+.1f} s; "

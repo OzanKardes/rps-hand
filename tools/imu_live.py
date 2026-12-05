@@ -36,7 +36,7 @@ LOG_HEADER = ["t_ns", "ax_g", "ay_g", "az_g", "gx_dps", "gy_dps", "gz_dps", "tem
 def parse_args():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--bus", type=int, default=1, help="I2C bus number (default 1)")
+    ap.add_argument("--bus", type=int, default=2, help="I2C bus number (default 2, the glove's own bus)")
     ap.add_argument("--dry-run", action="store_true", help="use the fake IMU, not the chip")
     ap.add_argument("--pump", nargs="?", const="z", choices=["x", "y", "z"],
                     help="dry run: the fake IMU pumps on this axis (default z)")

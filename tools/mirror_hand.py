@@ -30,7 +30,7 @@ from control.decision import BEATS  # noqa: E402
 from glove.flex import FINGERS, Glove, load_calibration, make_calibration  # noqa: E402
 
 POLL_S = 0.02  # read glove.latest() every 20 ms
-BUS = 1        # the glove's I2C bus, as in main.py
+BUS = 2        # the glove's own I2C bus, as in main.py (GLOVE_BUS)
 
 
 class Mirror:

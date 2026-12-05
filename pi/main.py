@@ -40,7 +40,7 @@ from control.round_log import RoundLog  # noqa: E402
 from control.state_machine import Game, run  # noqa: E402
 
 DEMO_SCRIPT = PI / "vision" / "scripts" / "demo_190512.csv"
-GLOVE_BUS = 1  # the glove's I2C bus (shared with the PCA9685 for now; see glove/README.md)
+GLOVE_BUS = 2  # the glove's own I2C bus (Pi pins 7 SDA, 29 SCL; dtoverlay=i2c2-pi5,pins_4_5). The PCA9685 stays on bus 1
 
 
 def parse_args():
