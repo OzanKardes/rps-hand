@@ -21,7 +21,8 @@ from unittest import mock
 
 import main
 from clock import SimClock
-from control.real_hand import BECKON_CURL, BECKON_STEP_S, PUMP_TOP, READY, RealHand
+from control.real_hand import (BECKON_CURL, BECKON_STEP_S, BECKON_TIMES, PUMP_TOP, READY,
+                               RealHand)
 from control.servo_hand import FINGERS as HAND_FINGERS
 from control.servo_hand import ServoHand, load_calibration
 from control.state_machine import (ACCEPT, ARMED, COUNTING, FIST_HOLD_S, IDLE, LISTENING,
@@ -144,21 +145,22 @@ class ChallengeDetection(unittest.TestCase):
 # --- The hand ---------------------------------------------------------------------------------
 
 class HandBeckon(unittest.TestCase):
-    def test_palm_up_curls_twice_then_ready(self):
+    def test_palm_up_index_and_middle_curl_three_times_then_ready(self):
         servos = Servos()
         hand = RealHand(servos, settle_s=0, say=quiet)
         hand.start()
         before = len(servos.commands)
         hand.beckon()
         self.assertEqual(servos.commands[before],
-                         ("move", {"wrist": "palm_up", "elbow": PUMP_TOP,
-                                   **{f: 0.0 for f in HAND_FINGERS}}))
-        self.assertEqual(servos.fire(), [BECKON_STEP_S * k for k in (1, 2, 3, 4, 5)])
+                         ("move", {"wrist": "palm_up", "elbow": PUMP_TOP, "thumb": 0.0,
+                                   "index": 0.0, "middle": 0.0, "ring": 1.0, "pinky": 1.0}))
+        self.assertEqual(BECKON_TIMES, 3)
+        self.assertEqual(servos.fire(), [BECKON_STEP_S * k for k in range(1, 8)])
         steps = [targets for _, targets in servos.commands[before + 1:]]
-        self.assertEqual(steps[:4], [{f: c for f in HAND_FINGERS}
-                                     for c in (BECKON_CURL, 0.0, BECKON_CURL, 0.0)])
-        self.assertEqual(steps[4], READY)
-        self.assertEqual(hand.estimated_beckon_time_s(), 6 * BECKON_STEP_S)
+        self.assertEqual(steps[:6], [{"index": c, "middle": c}  # thumb, ring, pinky stay put
+                                     for c in (BECKON_CURL, 0.0) * 3])
+        self.assertEqual(steps[6], READY)
+        self.assertEqual(hand.estimated_beckon_time_s(), 8 * BECKON_STEP_S)
 
     def test_a_newer_command_cancels_the_rest(self):
         servos = Servos()

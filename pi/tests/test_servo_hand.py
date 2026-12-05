@@ -12,8 +12,8 @@ from unittest import mock
 
 from control.hand import GESTURES
 from control.pca9685 import ALL_LED_OFF_H, FULL_OFF, LED0_ON_L, MAX_US, MIN_US, PRE_SCALE, PCA9685
-from control.real_hand import (ELBOW_DOWN, ELBOW_SWING_S, ELBOW_UP, MOVE_TIME_S, PUMP_BOTTOM,
-                               PUMP_DOWN_S, PUMP_TOP, RealHand)
+from control.real_hand import (ELBOW_RAISED, ELBOW_SHOOT_END, ELBOW_SWING_S, MOVE_TIME_S,
+                               PUMP_BOTTOM, PUMP_DOWN_S, PUMP_TOP, RealHand)
 from control.servo_hand import FINGERS, POSES, SERVOS, WRIST_POSES, ServoHand
 from tests.test_hand_contract import HandContract
 
@@ -257,7 +257,9 @@ class TestRealHandElbow(unittest.TestCase):
         self.started = len(self.servos.commands)  # after start()'s REST
 
     def test_pump_limits_are_inside_the_range(self):
-        self.assertTrue(ELBOW_UP < PUMP_BOTTOM < PUMP_TOP < ELBOW_DOWN)  # neither is an end
+        # from the raised end towards the shoot end (closed_us); neither limit is an end
+        self.assertEqual((ELBOW_RAISED, ELBOW_SHOOT_END), (0.0, 1.0))
+        self.assertTrue(ELBOW_RAISED < PUMP_TOP < PUMP_BOTTOM < ELBOW_SHOOT_END)
 
     def test_ready_pose_rests_the_elbow_at_the_top(self):
         self.hand.ready_pose()
@@ -277,7 +279,7 @@ class TestRealHandElbow(unittest.TestCase):
         self.hand.pump()
         self.hand.shoot()
         self.assertEqual(self.servos.fire(), [])  # the up-stroke never comes
-        self.assertEqual(self.servos.commands[-1], ("move", {"elbow": ELBOW_UP}))
+        self.assertEqual(self.servos.commands[-1], ("move", {"elbow": ELBOW_SHOOT_END}))
 
     def test_fingers_and_wrist_move_in_one_update(self):
         for g in GESTURES:
@@ -303,8 +305,29 @@ class TestRealHandElbow(unittest.TestCase):
 
     def test_start_says_the_elbow_settings(self):
         self.assertEqual(self.lines[0], f"elbow: pumps {PUMP_TOP:g} to {PUMP_BOTTOM:g}, shoot "
-                                        f"stroke to {ELBOW_UP:g} in ELBOW_SWING_S "
+                                        f"stroke to {ELBOW_SHOOT_END:g} in ELBOW_SWING_S "
                                         f"{ELBOW_SWING_S:g} s (still to be measured on the arm)")
+
+
+class TestRealHandElbowPulses(unittest.TestCase):
+    """On the pretend driver: the shoot stroke ends at the elbow's closed_us, REST at
+    its open_us, and the pumps stay near the open (raised) end."""
+
+    def test_the_ends_in_microseconds(self):
+        rec = Recorder()
+        hand = RealHand(ServoHand(CAL, say=quiet, driver=rec), settle_s=0, say=quiet)
+        e = CAL["elbow"]
+        hand.start()
+        self.assertEqual(rec.last(ELBOW), e["open_us"])  # REST: the raised end
+        hand.ready_pose()
+        hand.pump()
+        hand.shoot()
+        pulses = [us for _, ch, us in rec.writes if ch == ELBOW][1:]
+        span = e["closed_us"] - e["open_us"]
+        self.assertEqual(pulses, [e["open_us"] + PUMP_TOP * span,       # READY
+                                  e["open_us"] + PUMP_BOTTOM * span,    # the pump's dip
+                                  e["closed_us"]])                      # the shoot end
+        hand.safe_stop()
 
 
 class TestRealHandWrist(unittest.TestCase):

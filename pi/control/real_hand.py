@@ -14,7 +14,8 @@ control/README.md. In brief:
   - A new command replaces the one in progress, and cancels a pending up-stroke
     (ServoHand's "last command wins" counter).
   - beckon() is the hand's "challenge accepted" (main.py --start duel): palm up,
-    the fingers curl and open twice, then READY - timers a newer command cancels.
+    thumb, index and middle out, ring and pinky curled; index and middle curl and
+    open three times, then READY - timers a newer command cancels.
   - safe_stop() never raises, and returns once the hand is at REST with the PWM cut.
 
 What to tune, and where:
@@ -34,17 +35,19 @@ import time
 from control.hand import GESTURES, Hand
 from control.servo_hand import FINGERS, ServoHand, pose_targets
 
-# The elbow, as a fraction of its calibrated travel (0 = open_us, 1 = closed_us): 1.0 is
-# the raised end, 0.0 the shoot end, where the throw lands. The pump uses only the part
-# between PUMP_TOP and PUMP_BOTTOM (fractions on the same scale; tune them).
-ELBOW_DOWN = 1.0     # the raised end (REST)
-ELBOW_UP = 0.0       # the shoot end: where the shoot stroke lands
-PUMP_TOP = 0.85      # pumps start and end here, and the elbow rests here between rounds
-PUMP_BOTTOM = 0.55   # pumps turn here
+# The elbow, as a fraction of its calibrated travel (0 = open_us, 1 = closed_us, which is
+# servo_jog's "gc"). The shoot stroke ends at closed_us; the other end is the raised one.
+# The pump uses only the part between PUMP_TOP and PUMP_BOTTOM, near the raised end
+# (fractions on the same scale; tune them).
+ELBOW_RAISED = 0.0     # the end opposite the shoot end (REST)
+ELBOW_SHOOT_END = 1.0  # closed_us: where the shoot stroke lands, and the throw is held
+PUMP_TOP = 0.15        # pumps start and end here, and the elbow rests here between rounds
+PUMP_BOTTOM = 0.45     # pumps dip this far towards the shoot end
 PUMP_DOWN_S = 0.3    # pump(): down, then back up this long after, unless given down_s
 ELBOW_SWING_S = 0.3  # TODO measure on the arm: seconds for the shoot stroke, PUMP_TOP to the end
-BECKON_CURL = 0.7    # beckon(): the fingers close this far, then open...
-BECKON_STEP_S = 0.3  # ...this long each way, twice (the wrist: calibration.json's palm_up_us)
+BECKON_CURL = 0.7    # beckon(): index and middle close this far, then open...
+BECKON_TIMES = 3     # ...this many times...
+BECKON_STEP_S = 0.3  # ...this long each way (the wrist: calibration.json's palm_up_us)
 SETTLE_S = 0.5       # start() / safe_stop(): no position feedback, so wait this long to be still
 STAGGER_MS = 0       # space out the servos of each command (spreads current spikes); 0 = off.
 #                      Above 0, a shoot stroke during a staggered throw cuts the throw short.
@@ -58,8 +61,8 @@ def _targets(pose, elbow):
     return {"elbow": elbow, **pose_targets(pose)}
 
 
-READY = _targets("rock", PUMP_TOP)     # fist, wrist closed, elbow at the top of the pump
-REST = _targets("relax", ELBOW_DOWN)   # relaxed, wrist closed, elbow down
+READY = _targets("rock", PUMP_TOP)        # fist, wrist closed, elbow at the top of the pump
+REST = _targets("relax", ELBOW_RAISED)    # relaxed, wrist closed, elbow at the raised end
 
 
 class RealHand(Hand):
@@ -76,7 +79,8 @@ class RealHand(Hand):
         if self.servos is None:
             self.servos = ServoHand(stagger_ms=STAGGER_MS, say=self.say)
         self.started = True
-        self.say(f"elbow: pumps {PUMP_TOP:g} to {PUMP_BOTTOM:g}, shoot stroke to {ELBOW_UP:g} in "
+        self.say(f"elbow: pumps {PUMP_TOP:g} to {PUMP_BOTTOM:g}, shoot stroke to "
+                 f"{ELBOW_SHOOT_END:g} in "
                  f"ELBOW_SWING_S {ELBOW_SWING_S:g} s (still to be measured on the arm)")
         self.servos.move(REST, "start: REST")
         self._wait_until_still()
@@ -92,7 +96,7 @@ class RealHand(Hand):
                           "pump up")
 
     def shoot(self):
-        self._move({"elbow": ELBOW_UP}, "shoot stroke")  # the fingers are throw()'s
+        self._move({"elbow": ELBOW_SHOOT_END}, "shoot stroke")  # the fingers are throw()'s
 
     def throw(self, gesture):
         if gesture not in GESTURES:
@@ -100,12 +104,14 @@ class RealHand(Hand):
         self._move(pose_targets(gesture), f"throw {gesture}")  # fingers + wrist, one update
 
     def beckon(self):
-        # palm up, elbow at the top, fingers open; then curl, open, curl, open, READY
-        self._move({"wrist": "palm_up", "elbow": PUMP_TOP, **{f: 0.0 for f in FINGERS}},
-                   "beckon: palm up")
-        for i, curl in enumerate((BECKON_CURL, 0.0, BECKON_CURL, 0.0), 1):
-            self.servos.after(i * BECKON_STEP_S, {f: curl for f in FINGERS}, "beckon")
-        self.servos.after(5 * BECKON_STEP_S, READY, "beckon: back to READY")
+        # palm up, elbow at the top, thumb/index/middle out, ring and pinky curled; then
+        # index and middle curl and open BECKON_TIMES times (the rest stay put); READY
+        self._move({"wrist": "palm_up", "elbow": PUMP_TOP, "thumb": 0.0, "index": 0.0,
+                    "middle": 0.0, "ring": 1.0, "pinky": 1.0}, "beckon: palm up")
+        for i in range(1, 2 * BECKON_TIMES + 1):
+            curl = BECKON_CURL if i % 2 else 0.0
+            self.servos.after(i * BECKON_STEP_S, {"index": curl, "middle": curl}, "beckon")
+        self.servos.after((2 * BECKON_TIMES + 1) * BECKON_STEP_S, READY, "beckon: back to READY")
 
     def reset(self):
         self._move(REST, "reset")
@@ -135,7 +141,8 @@ class RealHand(Hand):
         return float(ELBOW_SWING_S)
 
     def estimated_beckon_time_s(self):
-        return float(6 * BECKON_STEP_S)  # five steps, then READY's own move
+        # palm up, the curls and openings, READY sent, then READY's own move
+        return float((2 * BECKON_TIMES + 2) * BECKON_STEP_S)
 
     def _move(self, targets, label):
         if not self.started:

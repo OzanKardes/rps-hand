@@ -240,9 +240,9 @@ and wrist positions in `POSES` and `WRIST_POSES` in `servo_hand.py`.
 | Pose | Fingers | Wrist | Elbow |
 |---|---|---|---|
 | READY | fist | closed | `PUMP_TOP` |
-| REST | open, relaxed | closed | the raised end (`ELBOW_DOWN`) |
-| rock / scissors | your choice of angles | closed | set by `shoot()`, not the throw |
-| paper | your choice of angles | open | set by `shoot()`, not the throw |
+| REST | open, relaxed | closed | the raised end (`ELBOW_RAISED`, open_us) |
+| rock / scissors | your choice of angles | closed | the shoot end (`ELBOW_SHOOT_END`, closed_us), set by `shoot()` |
+| paper | your choice of angles | open | the shoot end (`ELBOW_SHOOT_END`, closed_us), set by `shoot()` |
 
 The wrist moves in the same command as the fingers (`WRIST_POSES` in
 `servo_hand.py`; open/closed are its `open_us`/`closed_us`).
@@ -256,7 +256,7 @@ The wrist moves in the same command as the fingers (`WRIST_POSES` in
 | `pump(down_s=None)` | on beats 1, 2 and 3 of the chant | a short pump: elbow from `PUMP_TOP` to `PUMP_BOTTOM` and back, the up-stroke `down_s` after the down-stroke (the game passes half a beat; `None`: `PUMP_DOWN_S`) | at once |
 | `shoot()` | `estimated_shoot_time_s()` before the predicted SHOOT, decided or not | the elbow's full stroke, `PUMP_TOP` to the shoot end; the fingers and wrist stay | at once |
 | `throw(g)` | when the game has decided: at once, or so the fingers finish with the elbow | the fingers and wrist form `g` (`"rock"`, `"paper"` or `"scissors"`) together, in one update; the elbow stays; `ValueError` for anything else | at once |
-| `beckon()` | `--start duel`, once the human has beckoned | palm up (the wrist's `palm_up_us` in `calibration.json`), elbow at `PUMP_TOP`, the five fingers curl to 0.7 and open twice, ~0.3 s each way, then READY; `estimated_beckon_time_s()` says how long | at once |
+| `beckon()` | `--start duel`, once the human has beckoned | palm up (the wrist's `palm_up_us` in `calibration.json`), elbow at `PUMP_TOP`, thumb, index and middle out, ring and pinky curled; then index and middle curl to `BECKON_CURL` (0.7) and open 3 times, `BECKON_STEP_S` (0.3 s) each way, while the others stay put; then READY. `estimated_beckon_time_s()` says how long | at once |
 | `reset()` | end of round, only if `idle_pose = "rest"` | stop what's in progress, go to REST | at once |
 | `safe_stop()` | on exit, Ctrl+C or any error | go to REST, wait until still, then stop the PWM (or hold) | only once the hand is still |
 | `estimated_move_time_s(g)` | at every throw, to plan the timing | seconds from `throw(g)` until the fingers and wrist have formed `g`, from the fist (`RealHand`: `MOVE_TIME_S`) | a float, no hardware access |
@@ -327,10 +327,13 @@ is not wired to the Pi yet; it could be, with gpiozero, to cut every servo at on
 **Calibration.** `python tools/servo_jog.py` (from the repo root): pick a servo,
 nudge it ±10/±50 µs, set the current pulse as its `open_us` or `closed_us`, try
 a pose, and save to `calibration.json`. Every position is a fraction of that
-range: 0 = open, 1 = closed. For the elbow, open = up and closed = down
-(`ELBOW_UP`, `ELBOW_DOWN` in `real_hand.py`); the wrist goes to its open end
+range: 0 = open, 1 = closed. For the elbow, the shoot stroke ends at closed_us
+(servo_jog's "gc"; `ELBOW_SHOOT_END` in `real_hand.py`) and open_us is the
+raised end (`ELBOW_RAISED`); the pumps stay between `PUMP_TOP` (0.15) and
+`PUMP_BOTTOM` (0.45), near the raised end. The wrist goes to its open end
 for paper and its closed end for every other pose (`WRIST_POSES` in
-`servo_hand.py`). Every pulse is clamped to 500–2500 µs.
+`servo_hand.py`), and to `palm_up_us` for the beckon. Every pulse is clamped to
+400–3500 µs.
 
 **The last command wins.** Each `ServoHand` command takes a new number from a
 counter; a write still waiting from an older command (a staggered finger, the

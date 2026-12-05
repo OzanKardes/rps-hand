@@ -308,6 +308,16 @@ class ShootStroke(unittest.TestCase):
         self.assertGreater(r.decision.t, r.elbow_land)  # after the elbow landed
         self.assertEqual(r.throw_sent, r.decision.t)    # no waiting
 
+    def test_the_throw_is_held_at_the_shoot_end_for_the_result(self):
+        g, r, _ = self.round_with([FIST, (pred_of_chant() + 0.03, "paper", 0.9)])
+        commands = hand_commands(g)
+        shoot = commands.index("shoot")
+        self.assertEqual(commands[shoot + 1:shoot + 3], ["throw(scissors)", "ready_pose"])
+        result_at = next(t for t, _, new in g.game.transitions if new == RESULT)
+        ready_at = [t for t, c in g.hand.history if c == "ready_pose"][-1]
+        self.assertAlmostEqual(ready_at - max(result_at, r.est_finish),
+                               g.config.result_hold_ms / 1000, delta=0.006)
+
     def test_beat_3s_pump_is_over_when_the_stroke_starts(self):
         g = make_game([(0.9, "rock", 0.95)], [], beat_source="METRO", beat_s=60 / 90)
         play_metronome(g, Metronome(bpm=90, clock=g.clock))
