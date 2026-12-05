@@ -206,7 +206,8 @@ class TheGameDecidesOnTheFusedReading(unittest.TestCase):
     def round_with(self, camera, glove_throw=None, vision=None):
         items, self.pred, _ = chant()
         glove_rows = None if glove_throw is None else [GLOVE_FIST, (THROW_AT, *glove_throw)]
-        g = make_game([FIST, (THROW_AT, *camera)], items, vision=vision, glove_rows=glove_rows)
+        g = make_game([FIST, (THROW_AT, *camera)], items, vision=vision, glove_rows=glove_rows,
+                      rock_commit_ms=None)  # the fused reading itself (early rock: test_early_rock)
         play(g)
         return g, g.log.rounds[0]
 
@@ -264,7 +265,9 @@ class TheGloveDuringThePump(unittest.TestCase):
     only counts as rock on readings captured once SHOOT is confirmed
     (DecisionPolicy.shows_throw), and rock needs rock_hold_ms, so whatever the camera
     says, no decision can come before confirmed + rock_hold_ms. (The hold counts
-    frames, the first at 0 ms, so it is one frame gap shorter than that.)"""
+    frames, the first at 0 ms, so it is one frame gap shorter than that.) This is the
+    rule with early rock off: with it, a fist still showing at SHOOT - rock_commit_ms
+    is committed on purpose, and revised if the hand opens in time (test_early_rock)."""
 
     def test_confident_fist_through_the_pump_does_not_commit_early(self):
         items, pred, confirmed = chant()
@@ -272,7 +275,7 @@ class TheGloveDuringThePump(unittest.TestCase):
                                      ("camera weakly 'none'", None, ("none", 0.3)),  # fused: rock 0.63
                                      ("no camera prediction", NoVision(), ("none", 0.95))]:
             with self.subTest(name):
-                g = make_game([(0.9, *camera)], items, vision=vision,
+                g = make_game([(0.9, *camera)], items, vision=vision, rock_commit_ms=None,
                               glove_rows=[(0.9, "rock", 0.95, 0.9)])
                 play(g)
                 r = g.log.rounds[0]
@@ -292,7 +295,8 @@ class PlayTestColumns(unittest.TestCase):
     def play(self, camera, glove_throw=None, guesser="camera"):
         items, pred, _ = chant()
         glove_rows = None if glove_throw is None else [GLOVE_FIST, (THROW_AT, *glove_throw)]
-        g = make_game([FIST, (THROW_AT, *camera)], items, glove_rows=glove_rows)
+        g = make_game([FIST, (THROW_AT, *camera)], items, glove_rows=glove_rows,
+                      rock_commit_ms=None)  # the columns as the fused reading sets them
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         out = []

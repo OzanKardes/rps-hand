@@ -36,6 +36,13 @@ class Config:
     # hold: rock needs longer, counted only on frames captured after SHOOT. Every
     # throw starts as a fist, so only the fist staying closed says it's rock.
     rock_hold_ms: float = 100
+    # With a glove: a fist still showing (in the fused reading) this long before SHOOT
+    # is committed as rock then ("early rock"), so the hand starts paper in time
+    # (None: no early rock)...
+    rock_commit_ms: float | None = 150
+    # ...and if paper or scissors is then held (hold_ms) by this long after SHOOT, the
+    # hand switches to the counter, once a round.
+    rock_revise_ms: float = 120
     # hold: commit by pred + this at the latest, on the latest reading.
     deadline_ms: float = 200
     # TODO: set hold_ms, rock_hold_ms and deadline_ms from the record_pi.py

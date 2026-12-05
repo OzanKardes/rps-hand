@@ -125,6 +125,18 @@ fused with a camera and a glove, else the camera). A glove that is left out at
 the judge leaves the camera alone (`fused`) or nothing (`glove`: "unclear").
 The JUDGE line names who judged, e.g. `glove: the human shows paper 0.80`.
 
+**Early rock (with a glove).** Rock used to come late: a fist only counts once
+SHOOT is confirmed, and then needs `rock_hold_ms`, so the hand's paper landed
+~350 ms after SHOOT. Now, with a glove, if the fused reading still shows a fist
+at `pred - rock_commit_ms` (150 ms) and nothing is committed, rock is committed
+then (`commit_how` "early rock") and the hand starts paper. Until `pred +
+rock_revise_ms` (120 ms) the policy keeps counting: paper or scissors held for
+the normal `hold_ms` revises it once, and the hand switches to the counter (the
+last command wins; also while the result already shows). Paper and scissors
+are decided as before, and the judging is unchanged (it judges the move the
+hand ended on). `rock_commit_ms = None` turns it off; rounds without a glove
+never use it.
+
 **When a decision can come.** From beat 3 (`Game._arm()`) the policy is polled.
 Paper and scissors have no earlier limit than their hold (`hold_ms`): seen
 from the first frames, they commit ~20 ms after beat 3 is reported, i.e. about
@@ -175,7 +187,8 @@ the same as in the recording); differences are in ms.
 | `commit_s`, `commit_how` | when the policy committed, and why |
 | `gesture`, `confidence`, `vision_age_ms`, `p_*` | the reading it committed on (with `--glove`: the fused reading; the play-test CSV has the camera and glove apart) |
 | `vision_fps` | the frame rate the policy got frames at this round (used for the holds) |
-| `fallback`, `move` | why the fallback was used (if it was), and the move thrown |
+| `revised`, `revise_ms` | an early rock corrected: "rock->paper" or "rock->scissors" (the human's), and when, in ms from the predicted SHOOT; blank if not |
+| `fallback`, `move` | why the fallback was used (if it was), and the move the hand ended on (after a revision, the counter) |
 | `throw_s`, `est_finish_s` | `hand.throw()` sent (the fingers); + `estimated_move_time_s()` |
 | `readable_after_vowel_ms` | how late the human's throw became readable |
 | `commit_after_readable_ms` | what the policy's hold cost |

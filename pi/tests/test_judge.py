@@ -48,7 +48,9 @@ class VisionOff(unittest.TestCase):
         play(g)
         self.assertIn((THROWING, RESULT), [(old, new) for _, old, new in g.game.transitions])
         r = g.log.rounds[0]
-        self.assertEqual((r.decision.move, r.decision.fallback), ("scissors", ""))
+        # the fist held past SHOOT - 150 ms: early rock, then the paper revises it in time
+        self.assertEqual((r.decision.how, r.revised), ("early rock", "rock->paper"))
+        self.assertEqual((r.final_decision.move, r.final_decision.fallback), ("scissors", ""))
         self.assertEqual((r.human_throw, r.result), ("paper 0.80", "win"))
         self.assertEqual(judged_by(g), "glove")
 

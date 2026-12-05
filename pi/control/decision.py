@@ -14,6 +14,12 @@ every beat and only forms their gesture around SHOOT, so it waits for that:
     also starts as a fist, so rock needs a longer hold: rock_hold_ms.
   - If nothing has been held by the deadline (pred + deadline_ms), it commits on
     the latest reading, or the fallback move if that reading isn't usable.
+  - Early rock (with a glove, start_round(early_rock=True)): if the reading still
+    shows a fist at pred - rock_commit_ms and nothing is committed, it commits
+    rock then ("early rock"), so the hand starts paper in time. Until pred +
+    rock_revise_ms it keeps counting: paper or scissors held for hold_ms gives one
+    more Decision, which revises it (Decision.revises = "rock"). Paper and
+    scissors are decided as before.
 
 The holds are set in ms and counted in frames, so the policy measures the frame
 rate each round (the median gap between new frames): 25 ms is 3 frames at
@@ -24,6 +30,7 @@ FixedOffsetPolicy reads vision once, at pred + fixed_offset_ms. It was the first
 design and is kept for comparison: before SHOOT it mostly sees the pumping fist.
 """
 
+import dataclasses
 import statistics
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -41,6 +48,7 @@ class Decision:
     t: float            # when the policy committed
     how: str            # e.g. "paper on 3 frames in a row (...)", "deadline: fallback"
     fallback: str = ""  # why the fallback move was used ("" if it wasn't)
+    revises: str = ""   # the gesture this corrects ("rock": an early rock), or "" 
 
 
 def problem_with(reading, now, config):
@@ -67,9 +75,11 @@ class DecisionPolicy(ABC):
         self.cfg, self.rng = config, rng
         self.start_round(pred=0.0)
 
-    def start_round(self, pred):
-        """Beat 3: a new round, with SHOOT predicted at pred."""
+    def start_round(self, pred, early_rock=False):
+        """Beat 3: a new round, with SHOOT predicted at pred. early_rock: commit a fist
+        still showing at pred - rock_commit_ms (HoldPolicy, with a glove)."""
         self.pred = pred
+        self.early_rock = early_rock
         self.pump_over_at = None     # set by shoot_confirmed()
         self.first_readable = None   # capture time of the first frame that showed the throw
         self.first_readable_label = ""
@@ -106,8 +116,10 @@ class DecisionPolicy(ABC):
             if self.first_readable is None and self.shows_throw(reading, now):
                 self.first_readable, self.first_readable_label = reading.t_capture, reading.label
         if self.decided:
-            return None
+            return self.revise(now, reading) if new_frame else None
         decision = self.on_new_frame(now, reading) if new_frame else None
+        if decision is None:
+            decision = self.early(now, reading)
         if decision is None and now >= self.deadline():
             decision = self.decide_on(reading, now, self.deadline_name)
         self.decided = decision is not None
@@ -119,6 +131,14 @@ class DecisionPolicy(ABC):
 
     def on_new_frame(self, now, reading):
         """A new frame arrived: commit on it? (Default: no, wait for the deadline.)"""
+        return None
+
+    def early(self, now, reading):
+        """Commit before the deadline on something else? (Default: no.)"""
+        return None
+
+    def revise(self, now, reading):
+        """After committing, a new frame: a Decision that corrects it? (Default: no.)"""
         return None
 
     def decide_on(self, reading, now, why):
@@ -139,9 +159,11 @@ class HoldPolicy(DecisionPolicy):
 
     name = "hold"
 
-    def start_round(self, pred):
-        super().start_round(pred)
+    def start_round(self, pred, early_rock=False):
+        super().start_round(pred, early_rock)
         self.streak_label, self.streak = None, 0
+        self.fist_looked_for = False  # early rock: checked at pred - rock_commit_ms
+        self.revisable = False        # early rock committed, not corrected yet
 
     def deadline(self):
         return self.pred + self.cfg.deadline_ms / 1000
@@ -160,6 +182,28 @@ class HoldPolicy(DecisionPolicy):
         return Decision(BEATS[reading.label], reading, now,
                         f"{reading.label} on {self.streak} frames in a row "
                         f"({self.streak * 1000 / fps:.0f} ms at {fps:.0f} fps)")
+
+    def early(self, now, reading):
+        """Early rock: a fist still showing at pred - rock_commit_ms, looked at once."""
+        if (not self.early_rock or self.cfg.rock_commit_ms is None or self.fist_looked_for
+                or now < self.pred - self.cfg.rock_commit_ms / 1000):
+            return None
+        self.fist_looked_for = True
+        if problem_with(reading, now, self.cfg) or reading.label != "rock":
+            return None
+        self.revisable = True
+        return Decision(BEATS["rock"], reading, now, "early rock")
+
+    def revise(self, now, reading):
+        """After an early rock, until pred + rock_revise_ms: paper or scissors held for
+        the normal hold corrects it, once."""
+        if not self.revisable or now > self.pred + self.cfg.rock_revise_ms / 1000:
+            return None
+        d = self.on_new_frame(now, reading)
+        if d is None or d.reading.label == "rock":
+            return None
+        self.revisable = False
+        return dataclasses.replace(d, revises="rock")
 
     def frames_needed(self, label, fps):
         """hold_ms (rock_hold_ms for rock) as frames at fps, to the nearest frame."""

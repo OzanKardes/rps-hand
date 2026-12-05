@@ -22,7 +22,9 @@ class Round:
     confirmed: float | None = None      # when SHOOT was confirmed (on_shoot detected_at)
     first_readable: float | None = None  # capture time of the first frame showing the throw
     readable_label: str = ""
-    decision: object = None             # control.decision.Decision
+    decision: object = None             # control.decision.Decision: the first commit
+    revision: object = None             # the Decision that corrected an early rock, or None
+    revised: str = ""                   # "rock->paper" / "rock->scissors" (the human's), or ""
     fusion: object = None               # fusion.Fused at the commit (None with --glove off)
     vision_fps: float | None = None     # the frame rate the policy measured, at the commit
     throw_sent: float | None = None     # when hand.throw() was called (the fingers start)
@@ -37,6 +39,16 @@ class Round:
     outcome: str = ""                   # the result, or why the round ended without one
     note: str = ""
 
+    @property
+    def final_decision(self):
+        """The Decision the hand ended on: the revision, if there was one."""
+        return self.revision or self.decision
+
+    @property
+    def move(self):
+        """The move the hand ended on ("" if it never decided)."""
+        return self.final_decision.move if self.final_decision else ""
+
 
 FIELDS = [
     "round", "policy", "outcome",
@@ -44,7 +56,7 @@ FIELDS = [
     "first_readable_s", "readable_gesture", "commit_s", "commit_how",
     "gesture", "confidence", "vision_age_ms", "vision_fps",
     "p_rock", "p_paper", "p_scissors", "p_none",
-    "fallback", "move", "throw_s", "est_finish_s",
+    "fallback", "move", "revised", "revise_ms", "throw_s", "est_finish_s",
     "readable_after_vowel_ms", "commit_after_readable_ms",
     "finish_after_sh_ms", "finish_after_vowel_ms", "finish_after_predicted_ms",
     "human_throw", "note",
@@ -122,7 +134,8 @@ class RoundLog:
             "vision_fps": round(r.vision_fps, 1) if r.vision_fps else "",
             **{f"p_{k}": round(probs[k], 3) if probs else "" for k in
                ("rock", "paper", "scissors", "none")},
-            "fallback": d.fallback if d else "", "move": d.move if d else "",
+            "fallback": d.fallback if d else "", "move": r.move, "revised": r.revised,
+            "revise_ms": _ms(r.revision.t, r.pred) if r.revision else "",
             "throw_s": self._s(r.throw_sent), "est_finish_s": self._s(r.est_finish),
             "readable_after_vowel_ms": _ms(r.first_readable, r.vowel),
             "commit_after_readable_ms": _ms(d.t if d else None, r.first_readable),
@@ -175,10 +188,13 @@ class RoundLog:
             lines.append(f"  vision  throw readable: {readable} | committed {rel(d.t)}{after}"
                          f" on {seen}: {d.how}")
             fallback = f" (fallback: {d.fallback})" if d.fallback else ""
+            if r.revision:
+                fallback += (f" (early rock revised, {r.revised}, at "
+                             f"{ms(r.revision.t, r.pred)} vs SHOOT)")
             if r.throw_sent is None:
-                lines.append(f"  hand    {d.move}{fallback} chosen, never thrown")
+                lines.append(f"  hand    {r.move}{fallback} chosen, never thrown")
             else:
-                lines.append(f"  hand    throw({d.move}){fallback} at {rel(r.throw_sent)}"
+                lines.append(f"  hand    throw({r.move}){fallback} at {rel(r.throw_sent)}"
                              f" | est. finish {rel(r.est_finish)} = {ms(r.est_finish, r.sh)}"
                              f" after 'sh', {ms(r.est_finish, r.vowel)} after vowel")
         if r.human_throw:

@@ -45,7 +45,7 @@ def fusion_columns(r):
     def probs(prefix, values, keys):
         return {f"{prefix}_{k}": f"{values[k]:.3f}" if values else "" for k in keys}
 
-    d, f = r.decision, r.fusion
+    d, f = r.final_decision, r.fusion
     camera = f.camera if f else (d.reading if d else None)
     glove = f.glove if f else None
     fused = f.reading if f else None
@@ -78,7 +78,7 @@ class PlayTest:
 
     def after_round(self, r):
         """Show the round (a control.round_log.Round), ask what was thrown, log it."""
-        d = r.decision
+        d = r.final_decision  # after an early rock was revised: the revision
         why_aborted = ABORTED.get(r.outcome)
         guess = "" if d is None or d.fallback else d.reading.label  # "" = no usable guess
         row = {"person": self.person, "round": r.number, "vision_guess": guess,
@@ -110,7 +110,7 @@ class PlayTest:
         """The one line that sums up the round."""
         if row["result"] == "aborted":
             return f"ROUND {r.number}  ABORTED: {row['note']}"
-        d = r.decision
+        d = r.final_decision
         who = r.fusion.source if r.fusion and r.fusion.source else "camera"
         if row["vision_guess"]:
             seen, hand = f"{who}: {row['vision_guess'].upper()} ({row['confidence']})", ""

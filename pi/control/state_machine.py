@@ -254,7 +254,7 @@ class Game:
         if self.shoot_at is not None and now >= self.shoot_at:
             self._shoot_stroke(now)  # whether or not the policy has decided
         self._poll_vision(now)
-        if self.state == ARMED and self.throw_at is not None and now >= self.throw_at:
+        if self.throw_at is not None and now >= self.throw_at:
             self._throw()
         if (self.state in (ARMED, THROWING) and r.confirmed is None
                 and now > r.pred + self.cfg.shoot_timeout_ms / 1000):
@@ -289,7 +289,10 @@ class Game:
             self.log.say("VISION", f"throw readable: {r.readable_label} "
                                    f"(frame captured {self.log.rel(r.first_readable)})")
         if decision is not None:
-            self._commit(decision)
+            if decision.revises:
+                self._revise(decision)
+            else:
+                self._commit(decision)
 
     # ------------------------------------------------------------ the round
     def _arm(self, pred):
@@ -308,7 +311,7 @@ class Game:
         self.throw_at = None
         self.shoot_at = self._shoot_time(pred)
         self.shoot_cued = False
-        self.policy.start_round(pred)
+        self.policy.start_round(pred, early_rock=self.glove is not None)
         self._to(ARMED, f"beat 3, SHOOT predicted at {self.log.rel(pred)}")
 
     # ------------------------------------------------------- before the count
@@ -370,14 +373,32 @@ class Game:
         if self.throw_at <= d.t:
             self._throw()
 
+    def _revise(self, d):
+        """The early rock was wrong: paper or scissors was held in time, so the hand
+        switches to the counter (the last command wins). Once a round."""
+        r = self.round
+        r.revision, r.revised = d, f"{d.revises}->{d.reading.label}"
+        r.vision_fps, r.fusion = self.policy.fps(), self.fusion
+        self.throw_at = max(d.t, r.pred + self.cfg.land_offset_ms / 1000
+                            - self.hand.estimated_move_time_s(d.move))
+        self.log.say("REVISE", f"{d.how} -> {d.move} instead of {r.decision.move} "
+                               f"({r.revised}, {(d.t - r.pred) * 1000:+.0f} ms vs SHOOT)")
+        if self.throw_at <= d.t:
+            self._throw()
+
     def _throw(self):
+        """Send the hand the move (r.move: after a revision, the counter), even mid-throw."""
         r = self.round
         now = self.clock.now()
-        self.hand.throw(r.decision.move)
+        self.hand.throw(r.move)
         r.throw_sent = now
-        r.est_finish = now + self.hand.estimated_move_time_s(r.decision.move)
+        r.est_finish = now + self.hand.estimated_move_time_s(r.move)
         self.throw_at = None
-        self._to(THROWING, f"throw({r.decision.move}), est. finish {self.log.rel(r.est_finish)}")
+        if self.state != ARMED:  # a revision: the hand was already throwing
+            if self.state == RESULT:
+                self.result_until = max(now, r.est_finish) + self.cfg.result_hold_ms / 1000
+            return
+        self._to(THROWING, f"throw({r.move}), est. finish {self.log.rel(r.est_finish)}")
         if r.confirmed is not None:
             self._show_result("SHOOT already confirmed")
 
@@ -410,7 +431,7 @@ class Game:
             else:
                 by, problem = "glove", f.describe()
         problem = problem or problem_with(reading, now, self.cfg)
-        human, ours = (None if problem else reading.label), r.decision.move
+        human, ours = (None if problem else reading.label), r.move
         if problem:
             r.human_throw, r.result = f"unclear ({problem})", "unclear"
         else:
