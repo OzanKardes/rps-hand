@@ -3,8 +3,9 @@
 The default chant (tests/helpers.chant): beats at 1.0, 1.5, 2.0 s, SHOOT
 predicted at 2.5 s (its "sh" at 2.35 s), confirmed at 2.58 s. The scripted human
 pumps a fist (seen as rock) from 0.9 s and forms their throw around SHOOT.
-FakeHand throw times: rock 0.20 s, paper 0.25 s, scissors 0.30 s. The hand pumps
-on beats 1-3; beat 3's pump stays down (pump(hold_down)) and the throw lifts it.
+FakeHand throw times (the fingers): rock 0.20 s, paper 0.25 s, scissors 0.30 s.
+The hand pumps on beats 1-3; its elbow's shoot stroke (0.30 s) starts at 2.2 s,
+timed from the beats, and lands at SHOOT whatever the decision.
 """
 
 import unittest
@@ -12,7 +13,8 @@ import unittest
 from config import GESTURES
 from control.real_hand import RealHand
 from control.state_machine import ARMED, IDLE, LISTENING, RESULT, THROWING
-from tests.helpers import chant, first_time, hand_commands, make_game, play
+from control.metronome import Metronome
+from tests.helpers import chant, first_time, hand_commands, make_game, play, play_metronome
 
 FIST = (0.9, "rock", 0.95)  # the pumping fist, from just before beat 1
 
@@ -34,7 +36,7 @@ class NormalRound(unittest.TestCase):
 
     def test_hand_pumps_then_throws_the_winning_move(self):
         self.assertEqual(hand_commands(self.g),
-                         ["start", "ready_pose", "pump", "pump", "pump(hold_down)",
+                         ["start", "ready_pose", "pump", "pump", "pump", "shoot",
                           "throw(scissors)", "ready_pose", "safe_stop", "release"])
         self.assertEqual(self.r.outcome, "win")
 
@@ -248,7 +250,7 @@ class IdlePose(unittest.TestCase):
         g = make_game([FIST, (pred + 0.03, "paper", 0.9)], items, idle_pose="rest")
         play(g)
         self.assertEqual(hand_commands(g),
-                         ["start", "ready_pose", "pump", "pump(hold_down)", "throw(scissors)",
+                         ["start", "ready_pose", "pump", "pump", "shoot", "throw(scissors)",
                           "reset", "safe_stop", "release"])
 
 
@@ -260,38 +262,98 @@ class PumpSpeed(unittest.TestCase):
         later, _, _ = chant(start=5.0, gap=0.4)  # a second round, faster
         g = make_game([FIST], items + later)
         play(g)
-        self.assertEqual([None if d is None else round(d, 9) for _, _, d in g.hand.pumps],
-                         [None, 0.25, 0.25,   # beat 1: nothing measured yet
-                          0.25, 0.2, 0.2])    # beat 1 keeps the last tempo until beat 2
+        self.assertEqual([None if d is None else round(d, 9) for _, d in g.hand.pumps],
+                         [None, 0.25, 0.1,    # beat 1: nothing measured yet; beat 3: over
+                          0.25, 0.2, 0.1])    # before the stroke; beat 1 keeps the last tempo
 
     def test_never_less_than_0_1_s(self):
         items, _, _ = chant(gap=0.15)
         g = make_game([FIST], items)
         play(g)
-        self.assertEqual([d for _, _, d in g.hand.pumps], [None, 0.1, 0.1])
+        self.assertEqual([d for _, d in g.hand.pumps], [None, 0.1, 0.1])
 
 
-class HoldDown(unittest.TestCase):
-    """Beat 3's pump stays down, so the throw is the upward swing."""
+class ShootStroke(unittest.TestCase):
+    """The elbow's stroke is timed from the beats; the decision only sets the fingers."""
 
-    def test_beats_1_and_2_go_down_and_up_beat_3_stays_down_until_the_throw(self):
+    def round_with(self, script):
         items, pred, _ = chant()
-        g = make_game([FIST, (pred + 0.03, "paper", 0.9)], items)
+        g = make_game(script, items)
         play(g)
-        commands = hand_commands(g)
-        self.assertEqual([c for c in commands if c.startswith("pump")],
-                         ["pump", "pump", "pump(hold_down)"])
-        self.assertEqual(commands[commands.index("pump(hold_down)") + 1], "throw(scissors)")
-        self.assertAlmostEqual(first_time(g, "pump(hold_down)"), 2.0 + 0.09)  # as beat 3 is heard
+        return g, g.log.rounds[0], pred
 
-    def test_an_aborted_round_lifts_the_elbow(self):
+    def test_the_elbow_does_not_wait_for_the_decision(self):
+        _, pred, _ = chant()
+        scripts = {"early": [FIST, (pred - 0.35, "paper", 0.9)],
+                   "normal": [FIST, (pred + 0.03, "paper", 0.9)],
+                   "late": [FIST, (pred, "none", 0.6), (pred + 0.18, "paper", 0.9)]}
+        starts, decided = set(), []
+        for name, script in scripts.items():
+            g, r, pred = self.round_with(script)
+            starts.add(first_time(g, "shoot"))
+            decided.append(r.decision.t)
+        self.assertEqual(len(starts), 1)  # the same moment, decided 0.5 s apart or not
+        self.assertGreater(max(decided) - min(decided), 0.5)
+        shoot_s = g.config.fake_shoot_s
+        self.assertTrue(pred - shoot_s <= starts.pop() < pred - shoot_s + 0.006)  # lands at SHOOT
+
+    def test_an_early_decision_lands_the_fingers_with_the_elbow(self):
+        _, r, pred = self.round_with([FIST, (pred_of_chant() - 0.35, "paper", 0.9)])
+        self.assertAlmostEqual(r.elbow_land, pred, delta=0.006)
+        self.assertAlmostEqual(r.est_finish, r.elbow_land, delta=0.006)
+
+    def test_a_late_decision_moves_the_fingers_at_once(self):
+        p = pred_of_chant()
+        _, r, _ = self.round_with([FIST, (p, "none", 0.6), (p + 0.18, "paper", 0.9)])
+        self.assertGreater(r.decision.t, r.elbow_land)  # after the elbow landed
+        self.assertEqual(r.throw_sent, r.decision.t)    # no waiting
+
+    def test_beat_3s_pump_is_over_when_the_stroke_starts(self):
+        g = make_game([(0.9, "rock", 0.95)], [], beat_source="METRO", beat_s=60 / 90)
+        play_metronome(g, Metronome(bpm=90, clock=g.clock))
+        pump_t, down_s = g.hand.pumps[2]
+        self.assertAlmostEqual(pump_t + 2 * down_s, first_time(g, "shoot"), delta=0.006)
+
+    def test_an_aborted_round_ends_at_the_top(self):
         items, pred, _ = chant(fourth=None)
         items.append((pred + 0.19, ("beat", pred + 0.10, 1, None)))  # the chant starts again
         g = make_game([FIST], items)
         play(g)
         commands = hand_commands(g)
         self.assertEqual(g.log.rounds[0].outcome, "chant_restarted")  # no throw came
-        self.assertEqual(commands[commands.index("pump(hold_down)") + 1], "ready_pose")  # up
+        self.assertEqual(commands[commands.index("shoot") + 1], "ready_pose")  # back to the top
+
+
+class TimingLine(unittest.TestCase):
+    """Each round's chain, in ms from the predicted SHOOT: a summary line and CSV columns."""
+
+    def test_the_line_and_the_columns(self):
+        items, pred, _ = chant()
+        g = make_game([FIST, (pred + 0.03, "paper", 0.9)], items,
+                      glove_rows=[(0.9, "rock", 0.8, 0.9), (pred - 0.1, "paper", 0.8, 0.9)])
+        play(g)
+        r = g.log.rounds[0]
+        row = g.log.row(r)
+        for name, t in [("glove_first_read", r.glove_first), ("decision", r.decision.t),
+                        ("elbow_start", r.elbow_start), ("elbow_land", r.elbow_land),
+                        ("fingers_start", r.throw_sent), ("fingers_land", r.est_finish)]:
+            self.assertEqual(row[f"{name}_ms"], round((t - pred) * 1000), name)
+        self.assertAlmostEqual(r.glove_first, pred - 0.1, delta=0.006)  # paper on the glove
+        self.assertTrue(0 <= row["elbow_land_ms"] <= 5)  # on the first 5 ms tick at its time
+        line = next(line for line in g.lines if line.startswith("  timing  vs SHOOT: "))
+        self.assertIn(f"glove first read {row['glove_first_read_ms']:+d} ms | decision ", line)
+        self.assertIn(f"| fingers land {row['fingers_land_ms']:+d} ms", line)
+
+    def test_without_a_glove(self):
+        items, pred, _ = chant()
+        g = make_game([FIST, (pred + 0.03, "paper", 0.9)], items)
+        play(g)
+        self.assertEqual(g.log.row(g.log.rounds[0])["glove_first_read_ms"], "")
+        self.assertTrue(any("glove first read - | decision" in line for line in g.lines))
+
+
+def pred_of_chant():
+    return chant()[1]
 
 
 if __name__ == "__main__":

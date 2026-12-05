@@ -12,9 +12,9 @@ from unittest import mock
 
 from control.hand import GESTURES
 from control.pca9685 import ALL_LED_OFF_H, FULL_OFF, LED0_ON_L, MAX_US, MIN_US, PRE_SCALE, PCA9685
-from control.real_hand import (ELBOW_DOWN, ELBOW_SWING_S, ELBOW_UP, MOVE_TIME_S, PUMP_DOWN_S,
-                               RealHand)
-from control.servo_hand import FINGERS, POSES, SERVOS, ServoHand
+from control.real_hand import (ELBOW_DOWN, ELBOW_SWING_S, ELBOW_UP, MOVE_TIME_S, PUMP_BOTTOM,
+                               PUMP_DOWN_S, PUMP_TOP, RealHand)
+from control.servo_hand import FINGERS, POSES, SERVOS, WRIST_POSES, ServoHand
 from tests.test_hand_contract import HandContract
 
 CAL = {name: {"channel": ch, "open_us": 1000, "closed_us": 2000} for ch, name in enumerate(SERVOS)}
@@ -210,123 +210,105 @@ class TestServoHand(unittest.TestCase):
         self.assertEqual(self.rec.last(ELBOW), 2000)
 
 
-class TestRealHandPump(unittest.TestCase):
-    """The pump's up-stroke is cancelled by any newer command."""
+class Servos:
+    """Stands in for ServoHand in the RealHand tests, with no timers: records each
+    command, and holds an after() until fire(), dropping it if a newer command came
+    in first ("the last command wins")."""
+
+    stagger_ms = 0
+
+    def __init__(self):
+        self.commands, self._pending, self._count = [], [], 0
+
+    def move(self, targets, label=None):
+        self._count += 1
+        self.commands.append(("move", dict(targets)))
+
+    def after(self, delay_s, targets, label=None):
+        self._pending.append((self._count, delay_s, dict(targets)))
+
+    def fire(self):
+        """Run the after()s whose command is still the newest. Returns their delays."""
+        delays = [delay_s for count, delay_s, _ in self._pending if count == self._count]
+        self.commands += [("after", targets) for count, _, targets in self._pending
+                          if count == self._count]
+        self._pending = []
+        return delays
+
+    def relax(self):
+        self._count += 1
+        self.commands.append(("relax", {}))
+
+    def elbow(self, since=0):
+        """The elbow positions sent, from command number since on."""
+        return [t["elbow"] for _, t in self.commands[since:] if "elbow" in t]
+
+
+class TestRealHandElbow(unittest.TestCase):
+    """Short pumps between PUMP_TOP and PUMP_BOTTOM, the shoot stroke to the shoot end,
+    the fingers and wrist in one update. No timers: Servos holds the up-strokes."""
 
     def setUp(self):
-        self.rec = Recorder()
-        self.hand = RealHand(ServoHand(CAL, say=quiet, driver=self.rec), settle_s=0.01, say=quiet)
+        self.servos = Servos()
+        self.lines = []
+        self.hand = RealHand(self.servos, settle_s=0, say=self.lines.append)
         self.hand.start()
+        self.started = len(self.servos.commands)  # after start()'s REST
+
+    def test_pump_limits_are_inside_the_range(self):
+        self.assertTrue(ELBOW_UP < PUMP_BOTTOM < PUMP_TOP < ELBOW_DOWN)  # neither is an end
+
+    def test_ready_pose_rests_the_elbow_at_the_top(self):
         self.hand.ready_pose()
+        self.assertEqual(self.servos.elbow(self.started), [PUMP_TOP])
 
-    def tearDown(self):
-        self.hand.safe_stop()
-
-    def elbow_after(self, t):
-        return [us for when, ch, us in self.rec.writes if ch == ELBOW and when >= t]
-
-    def test_pump_goes_down_then_up(self):  # so the tests below can see an up-stroke
-        t = time.monotonic()
-        self.hand.pump()
-        time.sleep(PUMP_DOWN_S + 0.1)
-        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN), pulse(ELBOW_UP)])
-
-    def test_pump_then_throw_lands_with_the_elbow_up(self):
-        # 4 Dec: the throw lands with the elbow up (was down). The pump's pending
-        # up-stroke is cancelled by the throw, so the elbow gets exactly one write.
-        self.hand.pump()
-        t = time.monotonic()
-        self.hand.throw("paper")
-        time.sleep(PUMP_DOWN_S + 0.1)
-        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_UP)])
-        self.assertEqual(self.rec.last(ELBOW), pulse(ELBOW_UP))
-
-    def test_hold_down_stays_down_until_the_throw_lifts_it(self):
-        t = time.monotonic()
-        self.hand.pump(hold_down=True)  # beat 3
-        time.sleep(PUMP_DOWN_S + 0.1)
-        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN)])  # no up-stroke
-        self.hand.throw("paper")        # the upward swing
-        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN), pulse(ELBOW_UP)])
-
-    def test_hold_down_then_ready_pose_lifts_it(self):  # the round ended without a throw
-        t = time.monotonic()
-        self.hand.pump(hold_down=True)
-        time.sleep(PUMP_DOWN_S + 0.1)
+    def test_pumps_stay_between_top_and_bottom(self):
         self.hand.ready_pose()
-        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN), pulse(ELBOW_UP)])
-
-    def test_a_throw_includes_the_elbows_swing_up(self):
-        for g in GESTURES:
-            with self.subTest(gesture=g):
-                self.assertEqual(self.hand.estimated_move_time_s(g),
-                                 max(MOVE_TIME_S[g], ELBOW_SWING_S))
-
-    def test_the_up_stroke_comes_down_s_after_the_down_stroke(self):
-        for down_s in (0.1, 0.25):
+        for down_s in (None, 0.1, 0.25):
             with self.subTest(down_s=down_s):
-                t = time.monotonic()
                 self.hand.pump(down_s=down_s)
-                time.sleep(down_s + 0.1)
-                down, up = [when for when, ch, _ in self.rec.writes if ch == ELBOW and when >= t]
-                self.assertAlmostEqual(up - down, down_s, delta=0.02)
+                self.assertEqual(self.servos.fire(), [PUMP_DOWN_S if down_s is None else down_s])
+        self.assertEqual(self.servos.elbow(self.started),
+                         [PUMP_TOP] + [PUMP_BOTTOM, PUMP_TOP] * 3)
 
-    def test_start_says_the_elbow_swing(self):
-        lines = []
-        hand = RealHand(ServoHand(CAL, say=quiet, driver=Recorder()), settle_s=0.01,
-                        say=lines.append)
-        hand.start()
-        hand.safe_stop()
-        self.assertTrue(lines[0].startswith(f"ELBOW_SWING_S {ELBOW_SWING_S:g} s"), lines[0])
-
-    def test_pump_then_safe_stop_never_lifts_the_elbow(self):
+    def test_shoot_is_the_full_stroke_and_drops_a_pending_up_stroke(self):
+        self.hand.ready_pose()
         self.hand.pump()
-        t = time.monotonic()
-        self.hand.safe_stop()
-        time.sleep(PUMP_DOWN_S + 0.1)
-        self.assertEqual(self.elbow_after(t), [pulse(ELBOW_DOWN)])
-        self.assertEqual(self.rec.writes[-1][1:], (None, None))  # and the last write: PWM off
+        self.hand.shoot()
+        self.assertEqual(self.servos.fire(), [])  # the up-stroke never comes
+        self.assertEqual(self.servos.commands[-1], ("move", {"elbow": ELBOW_UP}))
 
-
-class TestRealHandThrow(unittest.TestCase):
-    """A throw from beat 3's held-down pump: the elbow first, the fingers and wrist late
-    enough that both finish together."""
-
-    def setUp(self):
-        self.rec = Recorder()
-        self.hand = RealHand(ServoHand(CAL, say=quiet, driver=self.rec), settle_s=0.01, say=quiet)
-        self.hand.start()
-
-    def tearDown(self):
-        self.hand.safe_stop()
-
-    def test_elbow_first_then_both_finish_together(self):
+    def test_fingers_and_wrist_move_in_one_update(self):
         for g in GESTURES:
             with self.subTest(gesture=g):
-                self.hand.pump(hold_down=True)
-                t = time.monotonic()
+                before = len(self.servos.commands)
                 self.hand.throw(g)
-                time.sleep(ELBOW_SWING_S - MOVE_TIME_S[g] + 0.1)
-                writes = [(when, ch) for when, ch, _ in self.rec.writes if when >= t]
-                self.assertEqual(writes[0][1], ELBOW)  # the elbow's command comes first
-                fingers = [when for when, ch in writes[1:]]
-                self.assertEqual(len(fingers), len(SERVOS) - 1)  # then the wrist and fingers
-                self.assertAlmostEqual(writes[0][0] + ELBOW_SWING_S,  # the elbow arrives...
-                                       min(fingers) + MOVE_TIME_S[g],  # ...as the fingers do
-                                       delta=0.02)
+                (kind, targets), = self.servos.commands[before:]  # exactly one command
+                self.assertEqual(kind, "move")
+                self.assertEqual(set(targets), set(SERVOS) - {"elbow"})  # the elbow stays
+                self.assertEqual(self.servos.fire(), [])  # nothing later
+                self.assertEqual(targets["wrist"], WRIST_POSES[g])  # paper: the wrist turns too
 
-    def test_a_newer_command_cancels_the_late_fingers(self):
-        t = time.monotonic()
-        self.hand.throw("paper")  # the wrist would open 50 ms later...
-        self.hand.ready_pose()    # ...but this comes first
-        time.sleep(ELBOW_SWING_S - MOVE_TIME_S["paper"] + 0.1)
-        wrist = [us for when, ch, us in self.rec.writes if ch == WRIST and when >= t]
-        self.assertEqual(wrist, [CAL["wrist"]["closed_us"]])  # ready_pose's only
+    def test_safe_stop_drops_a_pending_up_stroke(self):
+        self.hand.pump()
+        self.hand.safe_stop()
+        self.assertEqual(self.servos.fire(), [])
+        self.assertEqual(self.servos.commands[-1][0], "relax")
+
+    def test_move_times(self):
+        for g in GESTURES:
+            self.assertEqual(self.hand.estimated_move_time_s(g), MOVE_TIME_S[g])  # the fingers
+        self.assertEqual(self.hand.estimated_shoot_time_s(), ELBOW_SWING_S)
+
+    def test_start_says_the_elbow_settings(self):
+        self.assertEqual(self.lines[0], f"elbow: pumps {PUMP_TOP:g} to {PUMP_BOTTOM:g}, shoot "
+                                        f"stroke to {ELBOW_UP:g} in ELBOW_SWING_S "
+                                        f"{ELBOW_SWING_S:g} s (still to be measured on the arm)")
 
 
 class TestRealHandWrist(unittest.TestCase):
-    """The game's commands move the wrist with the fingers and the elbow (a throw: the
-    elbow first, then the wrist and fingers)."""
+    """The game's commands move the wrist with the fingers (a throw: the fingers and wrist
+    only, in one command; the elbow is shoot()'s)."""
 
     def setUp(self):
         self.rec = Recorder()
@@ -347,12 +329,8 @@ class TestRealHandWrist(unittest.TestCase):
     def test_each_throw_moves_the_wrist(self):
         for gesture in GESTURES:
             with self.subTest(gesture=gesture):
-                with mock.patch.object(self.servos, "after", wraps=self.servos.after) as after:
-                    first = self.one_command(self.hand.throw, gesture)
-                delay, later = after.call_args.args[:2]
-                self.assertEqual(list(first), ["elbow"])
-                self.assertEqual(set(first) | set(later), set(SERVOS))
-                time.sleep(delay + 0.05)
+                self.assertEqual(set(self.one_command(self.hand.throw, gesture)),
+                                 set(SERVOS) - {"elbow"})
                 self.assertEqual(self.rec.last(WRIST), CAL["wrist"][EXPECTED_WRIST[gesture]])
 
     def test_ready_and_reset_close_the_wrist(self):

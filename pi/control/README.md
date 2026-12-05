@@ -54,10 +54,16 @@ Files:
      no SHOOT by pred + 400 ms | wrong 4th word | the chant starts again (beat 1-3)
 ```
 
-The hand pumps on beats 1–3, each going down for half a beat (`down_s`: from the
-metronome's bpm, or the time between the last two beats; at least 0.1 s). Beat 3's pump stays down (`pump(hold_down=True)`),
-so the throw, which ends with the elbow up, is the upward swing; if the round
-ends without a throw, the idle pose lifts the elbow. `pred` is the SHOOT time predicted at beat 3: the
+The hand pumps on beats 1–3 – short pumps, between `PUMP_TOP` and `PUMP_BOTTOM`
+in `real_hand.py` – each going down for half a beat (`down_s`: from the
+metronome's bpm, or the time between the last two beats; at least 0.1 s). Beat
+3's pump is shortened if needed so it is back at the top when the shoot stroke
+starts. **The elbow doesn't wait for the decision:** at beat 3 the game
+schedules `hand.shoot()`, the full stroke from `PUMP_TOP` to the shoot end, to
+start `estimated_shoot_time_s()` before `pred`, so it lands at SHOOT. The
+decision only sets the fingers and wrist (`hand.throw()`), timed to finish with
+the elbow, or at once if it comes later than that. Between rounds the elbow
+rests at `PUMP_TOP`. `pred` is the SHOOT time predicted at beat 3: the
 start of the vowel of "shoot" (its "sh" starts ~150 ms earlier). On the laptop
 clips SHOOT is confirmed 0–70 ms after `pred`, and beat 3 arrives ~0.5 s before it.
 
@@ -159,11 +165,12 @@ the same as in the recording); differences are in ms.
 | `gesture`, `confidence`, `vision_age_ms`, `p_*` | the reading it committed on (with `--glove`: the fused reading; the play-test CSV has the camera and glove apart) |
 | `vision_fps` | the frame rate the policy got frames at this round (used for the holds) |
 | `fallback`, `move` | why the fallback was used (if it was), and the move thrown |
-| `throw_s`, `est_finish_s` | `hand.throw()` sent; + `estimated_move_time_s()` |
+| `throw_s`, `est_finish_s` | `hand.throw()` sent (the fingers); + `estimated_move_time_s()` |
 | `readable_after_vowel_ms` | how late the human's throw became readable |
 | `commit_after_readable_ms` | what the policy's hold cost |
 | `finish_after_sh_ms`, `finish_after_vowel_ms`, `finish_after_predicted_ms` | **how late the hand lands compared with the human** |
 | `human_throw` | what the camera saw 300 ms after the hand finished (the win/lose check, not ground truth) |
+| `glove_first_read_ms`, `decision_ms`, `elbow_start_ms`, `elbow_land_ms`, `fingers_start_ms`, `fingers_land_ms` | the chain, in ms from the predicted SHOOT: the first glove reading that shows the throw by itself (the same test as the camera's "readable"; empty without a glove), the decision, the elbow's shoot stroke sent and landed, the fingers sent and landed. Each round's summary prints it as one `timing  vs SHOOT:` line, to see where a pause comes from |
 
 ## Play test (`--play-test`)
 
@@ -220,10 +227,10 @@ and wrist positions in `POSES` and `WRIST_POSES` in `servo_hand.py`.
 
 | Pose | Fingers | Wrist | Elbow |
 |---|---|---|---|
-| READY | fist | closed | up |
-| REST | open, relaxed | closed | down |
-| rock / scissors | your choice of angles | closed | up (swung up from beat 3's pump) |
-| paper | your choice of angles | open | up (swung up from beat 3's pump) |
+| READY | fist | closed | `PUMP_TOP` |
+| REST | open, relaxed | closed | the raised end (`ELBOW_DOWN`) |
+| rock / scissors | your choice of angles | closed | set by `shoot()`, not the throw |
+| paper | your choice of angles | open | set by `shoot()`, not the throw |
 
 The wrist moves in the same command as the fingers (`WRIST_POSES` in
 `servo_hand.py`; open/closed are its `open_us`/`closed_us`).
@@ -234,12 +241,13 @@ The wrist moves in the same command as the fingers (`WRIST_POSES` in
 |---|---|---|---|
 | `start()` | once, at startup | set up PWM, power the servos, go to REST | when ready (may block) |
 | `ready_pose()` | after `start()` and at the end of each round | go to READY | at once |
-| `pump(down_s=None)` | on beats 1 and 2 of the chant | elbow down and back up to READY, one stroke; the up-stroke `down_s` after the down-stroke (the game passes half a beat; `None`: `PUMP_DOWN_S`) | at once |
-| `pump(hold_down=True)` | on beat 3, the pump just before SHOOT | elbow down only: it stays down until the next command lifts it (the throw, or `ready_pose()` if the round ends without one) | at once |
-| `throw(g)` | when the game commits, around SHOOT | from beat 3's held-down pump: elbow up while fingers + wrist form `g` (`"rock"`, `"paper"` or `"scissors"`); `ValueError` for anything else. `RealHand` starts the elbow first and the fingers and wrist `ELBOW_SWING_S - MOVE_TIME_S[g]` later (a timer a newer command cancels), so both finish together | at once |
+| `pump(down_s=None)` | on beats 1, 2 and 3 of the chant | a short pump: elbow from `PUMP_TOP` to `PUMP_BOTTOM` and back, the up-stroke `down_s` after the down-stroke (the game passes half a beat; `None`: `PUMP_DOWN_S`) | at once |
+| `shoot()` | `estimated_shoot_time_s()` before the predicted SHOOT, decided or not | the elbow's full stroke, `PUMP_TOP` to the shoot end; the fingers and wrist stay | at once |
+| `throw(g)` | when the game has decided: at once, or so the fingers finish with the elbow | the fingers and wrist form `g` (`"rock"`, `"paper"` or `"scissors"`) together, in one update; the elbow stays; `ValueError` for anything else | at once |
 | `reset()` | end of round, only if `idle_pose = "rest"` | stop what's in progress, go to REST | at once |
 | `safe_stop()` | on exit, Ctrl+C or any error | go to REST, wait until still, then stop the PWM (or hold) | only once the hand is still |
-| `estimated_move_time_s(g)` | at every throw, to plan the timing | seconds from `throw(g)` until `g` is fully formed and the elbow up, starting from beat 3's held-down pump (`RealHand`: the slower of the fingers, `MOVE_TIME_S`, and the elbow's swing, `ELBOW_SWING_S`) | a float, no hardware access |
+| `estimated_move_time_s(g)` | at every throw, to plan the timing | seconds from `throw(g)` until the fingers and wrist have formed `g`, from the fist (`RealHand`: `MOVE_TIME_S`) | a float, no hardware access |
+| `estimated_shoot_time_s()` | at beat 3, to schedule `shoot()` | seconds the shoot stroke takes (`RealHand`: `ELBOW_SWING_S`) | a float, no hardware access |
 
 (With `idle_pose = "rest"` the game also calls `ready_pose()` on beat 1, to
 wake the hand up before it pumps.)
@@ -258,20 +266,23 @@ wake the hand up before it pumps.)
 3. **`safe_stop()` is the safety net.** It must never raise (wrap it in
    `try/except`), must work before `start()`, mid-move and when called twice,
    and returns only once the hand is still. Never cut power mid-move.
-4. **Measure `estimated_move_time_s(g)`**, e.g. from slow-motion video of
-   `throw(g)` from beat 3's held-down pump to the gesture fully formed, elbow up. The game uses it to time
+4. **Measure `estimated_move_time_s(g)` and `estimated_shoot_time_s()`**, e.g.
+   from slow-motion video: `throw(g)` from the fist to the gesture formed, and
+   `shoot()` from `PUMP_TOP` to the shoot end. The game uses them to time
    the throw, and the log uses it to report how late the hand lands. Give each
    gesture its own time if they differ.
 5. Use `time.monotonic()` for any timing (the same clock as the camera and audio).
 
 ### Timing budget
 
-- Beats are ~0.3–0.6 s apart. `PUMP_DOWN_S` (0.3 s) gives the elbow a full swing
-  down before the up-stroke, so at 120 bpm (0.5 s beats) the next pump cuts the
-  up-stroke off after ~0.2 s ("the last command wins"); at 90 bpm it has ~0.37 s.
-- `throw(g)` is what matters most. The game commits when it can see the human's
-  throw, so the hand lands `estimated_move_time_s(g)` after that. Every ms saved
-  here makes the hand look faster than the human; aim for under 200 ms.
+- Beats are ~0.3–0.6 s apart, and a pump takes half a beat down and half a beat
+  back up, so it fits. Beat 3's has only until the shoot stroke starts:
+  `beat - ELBOW_SWING_S` (0.2 s at 120 bpm; less with the chant, heard ~90 ms
+  late), so it is shorter, never under 0.1 s.
+- The elbow lands at SHOOT on its own schedule. What the decision decides is the
+  fingers: when it comes after `pred - MOVE_TIME_S[g]`, they land late by the
+  difference. Every ms saved there makes the hand look faster than the human;
+  the `timing` line shows where the time goes.
 
 ### How to check it
 

@@ -1,7 +1,7 @@
 """FakeHand: prints each command with its time and pretends to move.
 
 Each move takes the time set in config.py (fake_move_s, fake_pump_s,
-fake_pose_s), but like the real hand the commands return at once: FakeHand just
+fake_shoot_s, fake_pose_s), but like the real hand the commands return at once: FakeHand just
 remembers where it is heading (target) and when it gets there (busy_until), so
 the tests can check it is never left mid-move.
 """
@@ -25,7 +25,7 @@ class FakeHand(Hand):
         self.busy_until = -math.inf
         self.released = False      # safe_stop() has finished
         self.history = []          # (time, command), for the tests
-        self.pumps = []            # (time, hold_down, down_s) of each pump, for the tests
+        self.pumps = []            # (time, down_s) of each pump, for the tests
 
     def is_moving(self):
         """Still on its way to the target? (FakeHand only, for the tests.)"""
@@ -45,14 +45,14 @@ class FakeHand(Hand):
     def ready_pose(self):
         self._move("ready_pose", "READY", self.cfg.fake_pose_s)
 
-    def pump(self, hold_down=False, down_s=None):
-        self.pumps.append((self.clock.now(), hold_down, down_s))
+    def pump(self, down_s=None):
+        self.pumps.append((self.clock.now(), down_s))
         if down_s is not None:
             self.say(f"pump: down for {down_s * 1000:.0f} ms")
-        if hold_down:  # stays down until the next command
-            self._move("pump(hold_down)", "DOWN", self.cfg.fake_pump_s)
-        else:
-            self._move("pump", "READY", self.cfg.fake_pump_s)
+        self._move("pump", "READY", self.cfg.fake_pump_s)
+
+    def shoot(self):
+        self._move("shoot", "SHOOT", self.cfg.fake_shoot_s)
 
     def throw(self, gesture):
         seconds = self.estimated_move_time_s(gesture)  # ValueError if not a gesture
@@ -82,3 +82,6 @@ class FakeHand(Hand):
         if gesture not in GESTURES:
             raise ValueError(f"not a gesture: {gesture!r} (expected one of {GESTURES})")
         return float(self.cfg.fake_move_s[gesture])
+
+    def estimated_shoot_time_s(self):
+        return float(self.cfg.fake_shoot_s)

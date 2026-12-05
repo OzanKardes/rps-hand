@@ -93,7 +93,7 @@ class ThroughTheGame(unittest.TestCase):
         self.assertAlmostEqual(r.confirmed, 2.5)
         self.assertEqual((r.decision.move, r.outcome), ("scissors", "win"))
         self.assertEqual([c for _, c in g.hand.history if c.startswith("pump")],
-                         ["pump", "pump", "pump(hold_down)"])  # the hand counted
+                         ["pump"] * 3)  # the hand counted
 
     def test_ready_changes_nothing_in_the_game(self):
         def moves(wrap):
@@ -114,8 +114,10 @@ class PumpSpeed(unittest.TestCase):
                 g = make_game([(0.9, "rock", 0.95)], [], beat_source="METRO",
                               beat_s=main.beat_interval_s(args))  # as main.py makes the game
                 play_metronome(g, Metronome(bpm=bpm, clock=g.clock))
-                self.assertEqual([round(down_s, 9) for _, _, down_s in g.hand.pumps],
-                                 [round(30 / bpm, 9)] * 3)  # beats 1, 2 and 3
+                beat, shoot_s = 60 / bpm, g.config.fake_shoot_s
+                beat_3 = max(0.1, min(beat / 2, (beat - shoot_s) / 2))  # over before the stroke
+                self.assertEqual([round(down_s, 9) for _, down_s in g.hand.pumps],
+                                 [round(beat / 2, 9)] * 2 + [round(beat_3, 9)])
 
     def test_measured_for_the_other_beat_sources(self):
         self.assertIsNone(main.beat_interval_s(SimpleNamespace(beats="imu", bpm=120)))

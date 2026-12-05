@@ -41,8 +41,8 @@ class HandContract:
         self.hand.start()
         for name, command, args in [("ready_pose", self.hand.ready_pose, ()),
                                     ("pump", self.hand.pump, ()),
-                                    ("pump(hold_down=True)", self.hand.pump, (True,)),
-                                    ("pump(down_s=0.2)", self.hand.pump, (False, 0.2)),
+                                    ("pump(down_s=0.2)", self.hand.pump, (0.2,)),
+                                    ("shoot", self.hand.shoot, ()),
                                     *[(f"throw({g})", self.hand.throw, (g,)) for g in GESTURES],
                                     ("reset", self.hand.reset, ())]:
             with self.subTest(command=name):
@@ -52,8 +52,8 @@ class HandContract:
         self.hand.start()
         self.hand.ready_pose()
         self.hand.pump()
-        self.hand.pump(hold_down=True)  # cuts off the pump, and stays down
-        self.hand.throw("paper")      # lifts it
+        self.hand.shoot()             # cuts off the pump
+        self.hand.throw("paper")      # the fingers, during the stroke
         self.hand.throw("rock")       # cuts off the throw
         self.hand.ready_pose()        # cuts off that one too
 
@@ -77,6 +77,9 @@ class HandContract:
     def test_move_times_need_no_hardware(self):
         # Asked before start(): it must not touch the servos.
         self.assertGreater(self.hand.estimated_move_time_s("rock"), 0)
+        shoot_s = self.hand.estimated_shoot_time_s()
+        self.assertIsInstance(shoot_s, float)
+        self.assertTrue(0 < shoot_s < 1.5, shoot_s)
 
     def test_safe_stop_before_start(self):
         self.hand.safe_stop()

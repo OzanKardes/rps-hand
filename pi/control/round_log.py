@@ -25,8 +25,11 @@ class Round:
     decision: object = None             # control.decision.Decision
     fusion: object = None               # fusion.Fused at the commit (None with --glove off)
     vision_fps: float | None = None     # the frame rate the policy measured, at the commit
-    throw_sent: float | None = None     # when hand.throw() was called
-    est_finish: float | None = None     # throw_sent + hand.estimated_move_time_s()
+    throw_sent: float | None = None     # when hand.throw() was called (the fingers start)
+    est_finish: float | None = None     # throw_sent + hand.estimated_move_time_s() (they land)
+    glove_first: float | None = None    # sample time of the first glove reading showing the throw
+    elbow_start: float | None = None    # when hand.shoot() was called (the elbow's stroke)
+    elbow_land: float | None = None     # elbow_start + hand.estimated_shoot_time_s()
     human_throw: str = ""               # what the judge (--judge) saw when the result was judged
     result: str = ""                    # win / draw / lose / unclear, against human_throw
     outcome: str = ""                   # the result, or why the round ended without one
@@ -43,6 +46,9 @@ FIELDS = [
     "readable_after_vowel_ms", "commit_after_readable_ms",
     "finish_after_sh_ms", "finish_after_vowel_ms", "finish_after_predicted_ms",
     "human_throw", "note",
+    # the chain, in ms from the predicted SHOOT (the time the elbow is aimed at)
+    "glove_first_read_ms", "decision_ms", "elbow_start_ms", "elbow_land_ms",
+    "fingers_start_ms", "fingers_land_ms",
 ]
 
 
@@ -120,7 +126,16 @@ class RoundLog:
             "finish_after_vowel_ms": _ms(r.est_finish, r.vowel),
             "finish_after_predicted_ms": _ms(r.est_finish, r.pred),
             "human_throw": r.human_throw, "note": r.note,
+            **{f"{name}_ms": _ms(t, r.pred) for name, t in self.chain(r)},
         }
+
+    @staticmethod
+    def chain(r):
+        """(name, time) of each step from the glove to the hand landing, in order."""
+        return [("glove_first_read", r.glove_first),
+                ("decision", r.decision.t if r.decision else None),
+                ("elbow_start", r.elbow_start), ("elbow_land", r.elbow_land),
+                ("fingers_start", r.throw_sent), ("fingers_land", r.est_finish)]
 
     def summary(self, r):
         """A few readable lines for a round."""
@@ -132,7 +147,9 @@ class RoundLog:
         title = f"---- ROUND {r.number} ({r.policy} policy): {r.outcome.upper()}"
         lines = [title + (f" - {r.note}" if r.note else ""),
                  f"  SHOOT   predicted {rel(r.pred)} | 'sh' {rel(r.sh)} | vowel {rel(r.vowel)}"
-                 f" | confirmed {rel(r.confirmed)}"]
+                 f" | confirmed {rel(r.confirmed)}",
+                 "  timing  vs SHOOT: " + " | ".join(f"{name.replace('_', ' ')} {ms(t, r.pred)}"
+                                                     for name, t in self.chain(r))]
         d = r.decision
         readable = "never"
         if r.first_readable is not None:

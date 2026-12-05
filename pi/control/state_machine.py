@@ -6,7 +6,12 @@
     LISTENING  beat 1 or 2 heard: pump along
     ARMED      beat 3 heard, so SHOOT is predicted: read vision every poll_ms and let
                the decision policy (decision.py) choose when to commit
-    THROWING   hand.throw() sent; waiting for SHOOT to be confirmed
+    THROWING   hand.throw() sent (the fingers); waiting for SHOOT to be confirmed
+
+The elbow doesn't wait for the decision: at beat 3 the game schedules the hand's
+shoot() stroke to start hand.estimated_shoot_time_s() before the predicted SHOOT,
+so it lands at SHOOT. The decision only sets the fingers and wrist (hand.throw()),
+timed to finish with the elbow, or at once if it comes too late for that.
     RESULT     thrown and SHOOT confirmed: hold the throw, log the round, then IDLE
 
 An abort - no SHOOT in time, a wrong 4th word, or the chant starting again - goes
@@ -78,7 +83,8 @@ class Game:
         self.round = None          # the Round in play, from beat 3 until it is logged
         self.rounds_played = 0
         self.last_beat = None      # when the last beat arrived (for the LISTENING timeout)
-        self.throw_at = None       # when the committed move will be thrown
+        self.throw_at = None       # when the committed move will be thrown (the fingers)
+        self.shoot_at = None       # when the elbow's shoot stroke starts
         self.result_until = None   # when RESULT ends
         self.transitions = []      # (time, old state, new state), for the tests
 
@@ -129,16 +135,26 @@ class Game:
         if self.state == IDLE and self.cfg.idle_pose == "rest":
             self.hand.ready_pose()  # wake up from REST; the pumping starts on the next beat
         elif n in self.cfg.pump_on_beats:
-            self.hand.pump(hold_down=n == 3, down_s=self._pump_down_s())  # beat 3 stays down
+            self.hand.pump(down_s=self._pump_down_s(n, predicted))
         if n == 3:
             self._arm(predicted)
         elif self.state == IDLE:
             self._to(LISTENING, f"beat {n}")
 
-    def _pump_down_s(self):
-        """Half a beat (never under MIN_PUMP_DOWN_S), or None before any beat is known."""
+    def _pump_down_s(self, n, predicted):
+        """Half a beat (never under MIN_PUMP_DOWN_S), or None before any beat is known.
+        Beat 3's pump is over by the time the shoot stroke starts: down for at most half
+        the time until then, back up for the other half, so the stroke starts at the top."""
         beat = self.beat_s or self.measured_s
-        return None if beat is None else max(MIN_PUMP_DOWN_S, beat / 2)
+        down_s = None if beat is None else beat / 2
+        if n == 3 and predicted is not None:
+            room = (self._shoot_time(predicted) - self.clock.now()) / 2
+            down_s = room if down_s is None else min(down_s, room)
+        return None if down_s is None else max(MIN_PUMP_DOWN_S, down_s)
+
+    def _shoot_time(self, pred):
+        """When the shoot stroke must start for the elbow to land at SHOOT (+ land_offset)."""
+        return pred + self.cfg.land_offset_ms / 1000 - self.hand.estimated_shoot_time_s()
 
     def _on_shoot(self, t, detected_at):
         cue = {"AUDIO": "its 'sh' started", "IMU": "seen"}.get(self.beat_source, "at")
@@ -180,6 +196,8 @@ class Game:
         if self.cue is not None and not self.shoot_cued and now >= r.pred:
             self.shoot_cued = True
             self.cue.shoot()
+        if self.shoot_at is not None and now >= self.shoot_at:
+            self._shoot_stroke(now)  # whether or not the policy has decided
         self._poll_vision(now)
         if self.state == ARMED and self.throw_at is not None and now >= self.throw_at:
             self._throw()
@@ -202,7 +220,12 @@ class Game:
             return
         reading = self.vision.latest()
         if self.glove is not None:
-            self.fusion = fused_reading(reading, self.glove.latest(), now, self.cfg)
+            glove = self.glove.latest()
+            self.fusion = fused_reading(reading, glove, now, self.cfg)
+            if r.glove_first is None:  # the first glove reading that shows the throw alone
+                alone = fused_reading(None, glove, now, self.cfg).reading
+                if alone is not None and self.policy.shows_throw(alone, now):
+                    r.glove_first = alone.t_capture
             reading = self.fusion.reading
         decision = self.policy.update(now, reading)
         if r.first_readable is None and self.policy.first_readable is not None:
@@ -223,12 +246,23 @@ class Game:
         self.rounds_played += 1
         self.round = Round(self.rounds_played, self.policy.name, pred)
         self.throw_at = None
+        self.shoot_at = self._shoot_time(pred)
         self.shoot_cued = False
         self.policy.start_round(pred)
         self._to(ARMED, f"beat 3, SHOOT predicted at {self.log.rel(pred)}")
 
+    def _shoot_stroke(self, now):
+        """The elbow's stroke, timed from the beats to land at SHOOT."""
+        r = self.round
+        self.hand.shoot()
+        self.shoot_at = None
+        r.elbow_start, r.elbow_land = now, now + self.hand.estimated_shoot_time_s()
+        self.log.say("ELBOW", f"shoot stroke, lands at {self.log.rel(r.elbow_land)} "
+                              f"(SHOOT predicted at {self.log.rel(r.pred)})")
+
     def _commit(self, d):
-        """The policy has chosen: throw now, or wait so the hand doesn't land early."""
+        """The policy has chosen: set the fingers now, or wait so they finish with the
+        elbow (at SHOOT), not before."""
         r = self.round
         r.decision, r.vision_fps, r.fusion = d, self.policy.fps(), self.fusion
         move_s = self.hand.estimated_move_time_s(d.move)
@@ -237,7 +271,7 @@ class Game:
                 f"{(d.t - d.reading.t_capture) * 1000:.0f} ms old" if d.reading else "no reading")
         fused = f"; {r.fusion.describe()}" if r.fusion else ""
         fallback = f", fallback because: {d.fallback}" if d.fallback else ""
-        wait = (f"; waiting {(self.throw_at - d.t) * 1000:.0f} ms so the hand lands at SHOOT"
+        wait = (f"; waiting {(self.throw_at - d.t) * 1000:.0f} ms so the fingers land at SHOOT"
                 if self.throw_at > d.t else "")
         self.log.say("DECIDE", f"{d.how} ({seen}{fused}) -> {d.move}{fallback}{wait}")
         if self.throw_at <= d.t:
@@ -320,7 +354,7 @@ class Game:
         self.round.outcome = outcome
         self.log.write(self.round)
         self.round = None
-        self.throw_at = None
+        self.throw_at = self.shoot_at = None
 
     def _to(self, state, why):
         self.log.say("STATE", f"{self.state} -> {state} ({why})")

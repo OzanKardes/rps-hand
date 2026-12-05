@@ -6,9 +6,13 @@ FakeHand and RealHand both implement Hand, and tests/test_hand_contract.py
 checks that they follow the same rules.
 
 Poses:
-    READY   fist, wrist closed, elbow up: ready to pump
-    REST    relaxed: hand open, wrist closed, elbow down
+    READY   fist, wrist closed, elbow at the top of the pump: ready to pump
+    REST    relaxed: hand open, wrist closed, elbow at the raised end
     rock / paper / scissors: the throws (finger and wrist angles are yours to choose)
+
+The elbow and the fingers move separately: pumps on the beats, then shoot() - the
+elbow's full stroke, which the game starts from the beat timing so that it lands
+at SHOOT - and throw(gesture), the fingers and wrist, as soon as the game decides.
 
 Rules:
   1. Commands start a motion and return at once (within 20 ms); they don't wait
@@ -36,17 +40,22 @@ class Hand(ABC):
         """Go to READY. Returns at once."""
 
     @abstractmethod
-    def pump(self, hold_down=False, down_s=None):
-        """One elbow pump in time with a beat: down and back up to READY, the up-stroke
-        down_s after the down-stroke (the game passes half a beat; None: the hand's
-        own default). With hold_down (beat 3, the pump just before SHOOT) down only:
-        the elbow stays down until the next command lifts it - the throw, or
-        ready_pose() if the round ends without one. Returns at once."""
+    def pump(self, down_s=None):
+        """One short elbow pump in time with a beat: down and back up to READY, the
+        up-stroke down_s after the down-stroke (the game passes half a beat; None: the
+        hand's own default). Returns at once."""
+
+    @abstractmethod
+    def shoot(self):
+        """The elbow's full stroke, from the top of the pump to the shoot end; the
+        fingers and wrist stay as they are. The game starts it
+        estimated_shoot_time_s() before SHOOT, whether or not it has decided yet.
+        Returns at once."""
 
     @abstractmethod
     def throw(self, gesture):
-        """Swing the elbow up - from beat 3's held-down pump - while the fingers and
-        wrist form gesture.
+        """Form gesture with the fingers and wrist together, in one update; the elbow
+        stays as it is.
 
         gesture is one of GESTURES; anything else raises ValueError. Returns at once.
         """
@@ -63,9 +72,14 @@ class Hand(ABC):
 
     @abstractmethod
     def estimated_move_time_s(self, gesture):
-        """Seconds from throw(gesture) until the gesture is fully formed and the elbow
-        up, starting from beat 3's held-down pump (fist, elbow down).
+        """Seconds from throw(gesture) until the fingers and wrist have formed the
+        gesture, from the fist.
 
         The game plans the throw with this, so measure it. Pure: no hardware access.
         Raises ValueError for anything not in GESTURES.
         """
+
+    @abstractmethod
+    def estimated_shoot_time_s(self):
+        """Seconds the shoot() stroke takes. The game starts the stroke this long before
+        SHOOT. Pure: no hardware access."""
