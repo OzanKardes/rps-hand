@@ -398,7 +398,8 @@ class WhatItShows(unittest.TestCase):
             modes.append((draw.mode, draw.fontmode))
             return real_text(draw, *args, **kwargs)
 
-        with mock.patch.object(ImageDraw.ImageDraw, "__init__", old_pillow),                 mock.patch.object(ImageDraw.ImageDraw, "text", text):
+        with mock.patch.object(ImageDraw.ImageDraw, "__init__", old_pillow), \
+                mock.patch.object(ImageDraw.ImageDraw, "text", text):
             image = render((("PREDICTABLE", 48), ("HAND 1  DRAW 0  YOU 0", 16)))
         self.assertEqual(image.mode, "1")
         self.assertEqual(modes, [("1", "1")] * 2)  # no anti-aliasing, on any Pillow
