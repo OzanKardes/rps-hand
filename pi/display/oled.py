@@ -55,7 +55,7 @@ SSD1306_INIT = [
     0xA1,        # segment remap: column 127 at SEG0 (with 0xC8: the right way up)
     0xC8,        # COM scan from the last row to the first
     0xDA, 0x12,  # COM pins: alternative layout, for 64 rows
-    0x81, 0xCF,  # contrast
+    0x81, 0xFF,  # contrast: the brightest
     0xD9, 0xF1,  # pre-charge period
     0xDB, 0x40,  # VCOMH deselect level
     0x2E,        # no scrolling
@@ -72,7 +72,7 @@ SH1106_INIT = [
     0xA1,        # segment remap
     0xC8,        # COM scan from the last row to the first
     0xDA, 0x12,  # COM pins: alternative layout
-    0x81, 0xCF,  # contrast
+    0x81, 0xFF,  # contrast: the brightest
     0xD9, 0x22,  # pre-charge period (the SH1106's default)
     0xDB, 0x35,  # VCOM deselect level (its default)
     0xA4,        # show the RAM

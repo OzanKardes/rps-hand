@@ -42,7 +42,7 @@ from control.servo_hand import FINGERS, ServoHand, pose_targets
 ELBOW_RAISED = 0.0     # the end opposite the shoot end (REST)
 ELBOW_SHOOT_END = 1.0  # closed_us: where the shoot stroke lands, and the throw is held
 PUMP_TOP = 0.15        # pumps start and end here, and the elbow rests here between rounds
-PUMP_BOTTOM = 0.45     # pumps dip this far towards the shoot end
+PUMP_BOTTOM = 0.6      # pumps dip this far towards the shoot end
 PUMP_DOWN_S = 0.3    # pump(): down, then back up this long after, unless given down_s
 ELBOW_SWING_S = 0.3  # TODO measure on the arm: seconds for the shoot stroke, PUMP_TOP to the end
 BECKON_CURL = 0.7    # beckon(): index and middle close this far, then open...

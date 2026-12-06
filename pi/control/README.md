@@ -347,7 +347,7 @@ a pose, and save to `calibration.json`. Every position is a fraction of that
 range: 0 = open, 1 = closed. For the elbow, the shoot stroke ends at closed_us
 (servo_jog's "gc"; `ELBOW_SHOOT_END` in `real_hand.py`) and open_us is the
 raised end (`ELBOW_RAISED`); the pumps stay between `PUMP_TOP` (0.15) and
-`PUMP_BOTTOM` (0.45), near the raised end. The wrist goes to its open end
+`PUMP_BOTTOM` (0.6), near the raised end. The wrist goes to its open end
 for paper and its closed end for every other pose (`WRIST_POSES` in
 `servo_hand.py`), and to `palm_up_us` for the beckon. Every pulse is clamped to
 400–3500 µs.
