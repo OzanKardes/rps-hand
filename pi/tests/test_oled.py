@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from PIL import Image, ImageFont
+    from PIL import Image, ImageDraw, ImageFont
 except ImportError:  # Pillow is only needed for the OLED
     Image = None
 
@@ -25,7 +25,7 @@ if Image is not None:
     import display.oled
     from display.oled import ADDRESS, SH1106_INIT, SSD1306_INIT, Oled, pages
     from display.screen import (BANTER, FACE_FRAME_S, GESTURE_S, RESULT_S, SHOOT_S, Face,
-                                GameScreen, font, render)
+                                GameScreen, block_size, font, layout, render)
 
 import main
 from clock import SimClock
@@ -386,19 +386,45 @@ class WhatItShows(unittest.TestCase):
         self.assertEqual(len(oled.images), 3)
         self.assertTrue(oled.closed)
 
-    def test_everything_drawn_is_big_and_fits(self):
+    def test_text_is_drawn_solid_on_the_1_bit_picture(self):
+        modes = []
+        real_init, real_text = ImageDraw.ImageDraw.__init__, ImageDraw.ImageDraw.text
+
+        def old_pillow(draw, *args, **kwargs):  # before Pillow 10 (the Pi's): anti-aliased
+            real_init(draw, *args, **kwargs)
+            draw.fontmode = "L"
+
+        def text(draw, *args, **kwargs):
+            modes.append((draw.mode, draw.fontmode))
+            return real_text(draw, *args, **kwargs)
+
+        with mock.patch.object(ImageDraw.ImageDraw, "__init__", old_pillow),                 mock.patch.object(ImageDraw.ImageDraw, "text", text):
+            image = render((("PREDICTABLE", 48), ("HAND 1  DRAW 0  YOU 0", 16)))
+        self.assertEqual(image.mode, "1")
+        self.assertEqual(modes, [("1", "1")] * 2)  # no anti-aliasing, on any Pillow
+
+    def test_text_is_the_largest_size_that_fits_not_stretched(self):
         if not isinstance(font(20), ImageFont.FreeTypeFont):
             self.skipTest("no scalable font here: the text is small")
+        rows = [(word, 64) for word in ("ROCK", "PAPER", "SCISSORS", "SHOOT!", "READY")]
+        rows += [(line, 48) for lines in BANTER.values() for line in lines]
+        rows += [("CHALLENGE ME", 16), ("HAND 10  DRAW 10  YOU 10", 16)]
+        for text, h in rows:
+            with self.subTest(text=text):
+                size, lines = layout(text, 128, h)
+                words = text.split()
+                options = [(text,)] + [(" ".join(words[:i]), " ".join(words[i:]))
+                                       for i in range(1, len(words))]
+                bw, bh = block_size(lines, size)
+                self.assertTrue(bw <= 128 and bh <= h)  # it fits...
+                for option in options:  # ...and one size up nothing does
+                    bw, bh = block_size(option, size + 1)
+                    self.assertTrue(bw > 128 or bh > h, (option, size + 1))
+                box = render(((text, h),)).getbbox()
+                self.assertTrue(box[0] >= 0 and box[2] <= 128 and box[3] <= h, box)
+                self.assertLessEqual(box[3] - box[1], bh + 2)  # its own height: not stretched
         rock = render((("ROCK", 64),)).getbbox()
-        self.assertGreaterEqual(rock[3] - rock[1], 40)  # of 64 rows
-        scissors = render((("SCISSORS", 64),)).getbbox()
-        self.assertGreaterEqual(scissors[3] - scissors[1], 30)
-        self.assertGreater(scissors[2] - scissors[0], 110)  # and nearly the whole width
-        for line in [line for lines in BANTER.values() for line in lines]:
-            box = render(((line, 48), ("HAND 10  DRAW 10  YOU 10", 16))).getbbox()
-            self.assertTrue(box[0] >= 0 and box[2] <= 128 and box[3] <= 64, (line, box))
-            top = render(((line, 48),)).getbbox()
-            self.assertGreaterEqual(top[3] - top[1], 16, line)  # big, even PREDICTABLE
+        self.assertGreaterEqual(rock[3] - rock[1], 24)  # still big from 1-2 m
 
 
 class Events:

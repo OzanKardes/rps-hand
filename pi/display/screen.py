@@ -17,11 +17,12 @@ only notes what happened, so the game loop is never kept waiting: a thread of th
 screen's own draws the picture and hands it to the OLED (display/oled.py), whose
 own thread sends it. It draws only when the picture changes.
 
-Everything is 1-bit, drawn straight (no dithering). Text is centred, in the biggest
-DejaVu Sans Bold that fits, on two lines if that makes it bigger, and twice as tall
-if there is room (tall, narrow letters read better from a distance on a screen this
-small). On the Pi: sudo apt install fonts-dejavu-core (else Arial Bold, else
-Pillow's own small font). The face is Pillow shapes only.
+Everything is drawn straight onto the 1-bit picture: no greyscale, no dithering,
+and no anti-aliasing (fontmode "1": Pillow before 10, as on the Pi, anti-aliases
+text even on a 1-bit picture, which comes out faint and speckled on the OLED).
+Text is centred, in the largest DejaVu Sans Bold that fits its rows, on two lines
+if that makes it bigger. On the Pi: sudo apt install fonts-dejavu-core (else Arial
+Bold, else Pillow's own small font). The face is Pillow shapes only.
 """
 
 import functools
@@ -272,6 +273,8 @@ def render(rows):
     """A 128x64 1-bit picture of rows ((text or Face, height), ...), top down; text
     rows of the same height get the same font size."""
     image = Image.new("1", (WIDTH, HEIGHT))
+    draw = ImageDraw.Draw(image)
+    draw.fontmode = "1"  # solid pixels, whatever Pillow's default (see the top)
     texts = [(item, h) for item, h in rows if isinstance(item, str) and item]
     fits = {text: layout(text, WIDTH, h) for text, h in texts}
     smallest = {}
@@ -285,10 +288,7 @@ def render(rows):
             size, lines = fits[item]
             if size > smallest[h]:  # re-fit at the shared size (maybe on other lines)
                 size, lines = layout(item, WIDTH, h, smallest[h])
-            block = text_block(lines, size)
-            if block.height * 2 <= h:  # room to make it twice as tall
-                block = block.resize((block.width, block.height * 2), Image.NEAREST)
-            image.paste(block, ((WIDTH - block.width) // 2, y + (h - block.height) // 2))
+            draw_text(draw, lines, size, y, h)
         y += h
     return image
 
@@ -325,19 +325,17 @@ def block_size(lines, size):
     return max(widths), len(lines) * line_h + (len(lines) - 1) * gap(line_h)
 
 
-def text_block(lines, size):
-    """The lines drawn at this size, each centred, on an image just big enough."""
+def draw_text(draw, lines, size, y, h):
+    """The lines at this size, each centred across the screen, the block of them
+    centred in the rows from y to y + h."""
     f = font(size)
     top, bottom = cap(f)
     line_h = bottom - top
-    w, h = block_size(lines, size)
-    image = Image.new("1", (max(w, 1), max(h, 1)))
-    draw = ImageDraw.Draw(image)
+    y0 = y + (h - block_size(lines, size)[1]) // 2
     for i, line in enumerate(lines):
         x0, _, x1, _ = f.getbbox(line)
-        draw.text(((w - (x1 - x0)) // 2 - x0, i * (line_h + gap(line_h)) - top), line,
-                  font=f, fill=255)
-    return image
+        draw.text(((WIDTH - (x1 - x0)) // 2 - x0, y0 + i * (line_h + gap(line_h)) - top),
+                  line, font=f, fill=255)
 
 
 def gap(line_h):
