@@ -20,6 +20,11 @@ Files:
   `http://<pi>:8000` for a laptop browser instead of a window; `--snapshot
   out.png` saves one frame with the overlay and exits. `--stream` and
   `--snapshot` work over plain SSH
+- `fake_game.py` – a pretend game on the robot's OLED and hand (no glove, no
+  camera): the evil face, five rounds of ROCK / PAPER / SCISSORS / SHOOT!, the
+  hand's throw and a banter line each, then GG. The drawing that proved bright
+  on the panel; `pi/display/screen.py` draws the same way. On the Pi:
+  `python3 tools/fake_game.py` (`HAND = False` at its top: the screen only)
 - `oled_test.py` – checks the robot's OLED without the game: a test pattern
   (border, cross, a checkerboard top left) for 3 s, then "RPS-ZERO" and the
   driver's name, left on. `python tools/oled_test.py --driver ssd1306` (or

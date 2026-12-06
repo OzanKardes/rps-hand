@@ -30,7 +30,7 @@ sys.path.insert(0, str(REPO / "pi"))
 from PIL import Image, ImageDraw  # noqa: E402
 
 from display.oled import ADDRESS, DRIVERS, HEIGHT, WIDTH, Oled  # noqa: E402
-from display.screen import FACE_H, Face, face_frame, render  # noqa: E402
+from display.screen import face as evil_face, face_frame, say  # noqa: E402
 
 FACE_S = 5.0  # --face: this long
 
@@ -50,7 +50,7 @@ def pattern():
 
 
 def title(driver):
-    return render((("RPS-ZERO", 48), (driver.upper(), 16)))
+    return say("RPS-ZERO", small=driver.upper())
 
 
 def show(oled, pattern_s):
@@ -65,8 +65,8 @@ def face(oled, seconds=FACE_S, clock=time.monotonic, sleep=time.sleep):
     """The waiting face, as in the game (RPS-ZERO under it), for `seconds`, left on."""
     start = clock()
     while clock() - start < seconds:
-        oled.show(render(((Face(face_frame(clock() - start)), FACE_H), ("RPS-ZERO", 64 - FACE_H))))
-        sleep(0.05)  # only a new frame is sent: one every 0.8 s
+        oled.show(evil_face(face_frame(clock() - start), "RPS-ZERO"))
+        sleep(0.05)  # only a new frame is sent: the grin 0.8 s, the squint 0.4 s
     oled.close(off=False)
 
 

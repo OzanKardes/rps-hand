@@ -4,6 +4,7 @@ tools/oled_test.py), on a pretend I2C bus: no screen or Pi needed.
 Run from pi/:  python -m unittest tests.test_oled -v
 """
 
+import ast
 import contextlib
 import importlib
 import io
@@ -14,18 +15,20 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 try:
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageChops, ImageDraw, ImageFont
 except ImportError:  # Pillow is only needed for the OLED
     Image = None
 
 if Image is not None:
     import display.oled
     from display.oled import ADDRESS, SH1106_INIT, SSD1306_INIT, Oled, pages
-    from display.screen import (BANTER, FACE_FRAME_S, GESTURE_S, RESULT_S, SHOOT_S, Face,
-                                GameScreen, block_size, font, layout, render)
+    from display.screen import (BANTER, DRAW, GESTURE_S, GRIN_S, LOSE, RESULT_S, SHOOT_S,
+                                SQUINT_S, STATUS_WORDS, WIN, GameScreen, face_screen, font,
+                                render, say_screen, small_line)
 
 import main
 from clock import SimClock
@@ -235,104 +238,120 @@ class Shown:
         self.closed = True
 
 
+def fake_game_drawing():
+    """tools/fake_game.py's canvas(), fit(), say() and face(), lifted out of the file
+    without its hardware (it opens the OLED and the hand when run): the font is
+    screen.py's, and what they would show goes to the list returned with them."""
+    tree = ast.parse((TOOLS / "fake_game.py").read_text(encoding="utf-8"))
+    defs = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+            and node.name in ("canvas", "fit", "say", "face")]
+    shown = []
+    names = {"Image": Image, "ImageDraw": ImageDraw, "ImageFont": ImageFont,
+             "F": font(30).path, "o": SimpleNamespace(show=shown.append)}
+    exec(compile(ast.Module(body=defs, type_ignores=[]), "fake_game.py", "exec"), names)
+    return names, shown
+
+
 @unittest.skipIf(Image is None, "Pillow is not installed")
 class WhatItShows(unittest.TestCase):
     def setUp(self):
-        self.clock = SimClock(10.0)  # face frame 0 (10 / 0.8 = 12.5)
+        self.clock = SimClock(10.0)  # the face grins (10.0 % 1.2 = 0.4 < 0.8)
         self.screen = GameScreen(Shown(), self.clock, rng=random.Random(1))
 
-    def rows(self):
-        """The screen's rows, top down, without the heights."""
-        return [item for item, _ in self.screen.content()]
+    def shown(self):
+        """The screen now, without the text size: ("say", text, small line) or
+        ("face", squinting, small line)."""
+        screen = self.screen.content()
+        return (screen[0], screen[1], screen[3]) if screen[0] == "say" else screen
 
     def test_the_banter_lists(self):
-        self.assertEqual(BANTER, {
-            "win": ["LOLLL", "TOO SLOW", "EZ", "READ YOU", "CALLED IT", "SKILL ISSUE",
-                    "GG NO RE", "PREDICTABLE"],
-            "draw": ["AGAIN.", "LUCKY", "HMM..."],
-            "lose": ["...REMATCH", "GLITCH", "NOT FAIR"],
-            "unclear": ["NO RESULT"]})
+        self.assertIn(f"WIN = {WIN!r}", (TOOLS / "fake_game.py").read_text(encoding="utf-8"))
+        self.assertEqual(DRAW, ["AGAIN.", "LUCKY", "HMM..."])
+        self.assertEqual(LOSE, ["...REMATCH", "GLITCH", "NOT FAIR"])
+        self.assertEqual(BANTER, {"win": WIN, "draw": DRAW, "lose": LOSE,
+                                  "unclear": ["NO RESULT"]})
 
     def test_waiting_the_face_with_the_state_or_the_score(self):
-        self.assertEqual(self.screen.content(),
-                         ((Face(0), 48), ("HAND 0  DRAW 0  YOU 0", 16)))  # --start now
+        self.assertEqual(self.screen.content(), ("face", False, "HAND 0  YOU 0"))  # --start now
         for state, word in ((WAIT_CHALLENGE, "CHALLENGE ME"), (ACCEPT, "ACCEPTED"),
                             (WAIT_FIST, "MAKE A FIST")):
             self.screen.status(STATUS[state])
-            self.assertEqual(self.rows(), [Face(0), word])
+            self.assertEqual(self.shown(), ("face", False, word))
         self.screen.status(None)  # counting: the score again
-        self.assertEqual(self.rows(), [Face(0), "HAND 0  DRAW 0  YOU 0"])
+        self.assertEqual(self.shown(), ("face", False, "HAND 0  YOU 0"))
 
-    def test_the_face_frames_alternate(self):
-        frames = [self.screen.content(t)[0][0] for t in (0.0, 0.79, 0.81, 1.59, 1.61, 2.41)]
-        self.assertEqual(frames, [Face(0), Face(0), Face(1), Face(1), Face(0), Face(1)])
-        self.assertEqual(FACE_FRAME_S, 0.8)
-        grin, squint = (pages(render(((Face(f), 48), ("MAKE A FIST", 16)))) for f in (0, 1))
+    def test_the_face_grins_then_squints(self):
+        times = (0.0, 0.79, 0.81, 1.19, 1.21, 2.01, 2.41)
+        self.assertEqual([self.screen.content(t)[1] for t in times],
+                         [False, False, True, True, False, True, False])
+        self.assertEqual((GRIN_S, SQUINT_S), (0.8, 0.4))  # fake_game.py's evil()
+        grin, squint = (pages(render(("face", squint, None))) for squint in (False, True))
         self.assertNotEqual(grin, squint)
-        self.assertEqual(grin[4:], squint[4:])  # only the eyes and brows change: less to send
-        for picture in (grin, squint):
-            lit = sum(bin(byte).count("1") for page in picture[:6] for byte in page)
-            self.assertTrue(1000 < lit < 3500, lit)  # a face, not a blank or a block
+
+    def test_notices_over_everything(self):
+        self.screen.beat(1)
+        self.screen.notice("NO GLOVE")
+        self.assertEqual(self.shown(), ("say", "NO GLOVE", None))
+        self.screen.notice(None)
+        self.assertEqual(self.shown(), ("say", "ROCK", None))
 
     def test_the_count(self):
         for n, word in ((1, "ROCK"), (2, "PAPER"), (3, "SCISSORS")):
             self.screen.beat(n)
-            self.assertEqual(self.screen.content(), ((word, 64),))
+            self.assertEqual(self.screen.content(), ("say", word, 30, None))
         self.screen.shoot()
-        self.assertEqual(self.screen.content(), (("SHOOT!", 64),))
+        self.assertEqual(self.shown(), ("say", "SHOOT!", None))
         self.clock.sleep(CUE_HOLD_S + 0.01)  # nothing new for a while: the face
-        self.assertEqual(self.rows()[0], Face(1))
+        self.assertEqual(self.shown()[0], "face")
 
     def test_ready_until_beat_1(self):
         self.screen.ready(self.clock.now() + 1.5)
         self.clock.sleep(1.4)
-        self.assertEqual(self.rows(), ["READY"])
+        self.assertEqual(self.shown(), ("say", "READY", None))
         self.clock.sleep(0.2)
-        self.assertIsInstance(self.rows()[0], Face)
+        self.assertEqual(self.shown()[0], "face")
 
-    def test_the_hands_throw_big_after_shoot(self):
+    def test_the_hands_throw_after_shoot(self):
         self.screen.beat(3)
         self.clock.sleep(0.25)
         self.screen.thrown("paper")  # sent before SHOOT
-        self.assertEqual(self.rows(), ["SCISSORS"])  # no spoilers before SHOOT!
+        self.assertEqual(self.shown(), ("say", "SCISSORS", None))  # no spoilers before SHOOT!
         self.clock.sleep(0.25)
         self.screen.shoot()
         self.clock.sleep(SHOOT_S - 0.01)
-        self.assertEqual(self.rows(), ["SHOOT!"])
+        self.assertEqual(self.shown(), ("say", "SHOOT!", None))
         self.clock.sleep(0.02)
-        self.assertEqual(self.screen.content(), (("PAPER", 64),))
+        self.assertEqual(self.shown(), ("say", "PAPER", None))
 
     def test_a_throw_after_shoot_and_a_revision(self):
         self.screen.shoot()
         self.clock.sleep(0.1)
         self.screen.thrown("paper")  # decided after SHOOT: shows once SHOOT! has had SHOOT_S
         self.clock.sleep(SHOOT_S)
-        self.assertEqual(self.rows(), ["PAPER"])
+        self.assertEqual(self.shown(), ("say", "PAPER", None))
         self.screen.thrown("scissors")  # an early rock revised: the counter, at once
-        self.assertEqual(self.rows(), ["SCISSORS"])
+        self.assertEqual(self.shown(), ("say", "SCISSORS", None))
 
     def test_the_result_waits_for_the_throw_then_holds(self):
         self.screen.shoot()
         self.screen.thrown("scissors")  # shows from SHOOT + SHOOT_S
         self.clock.sleep(0.3)
         self.screen.result("paper", "scissors", "win")  # judged at SHOOT + 0.3
-        self.assertEqual(self.rows(), ["SCISSORS"])     # the throw has had only 0.05 s
+        self.assertEqual(self.shown(), ("say", "SCISSORS", None))  # the throw had 0.05 s
         self.clock.sleep(SHOOT_S + GESTURE_S - 0.3 + 0.001)
-        line, score = self.rows()
-        self.assertIn(line, BANTER["win"])
-        self.assertEqual(score, "HAND 1  DRAW 0  YOU 0")
-        self.assertEqual([h for _, h in self.screen.content()], [48, 16])
+        kind, line, small = self.shown()
+        self.assertEqual((kind, small), ("say", "HAND 1  YOU 0"))  # the score small under it
+        self.assertIn(line, WIN)
         self.clock.sleep(RESULT_S - 0.01)
-        self.assertEqual(self.rows(), [line, score])  # held for the result time
+        self.assertEqual(self.shown(), ("say", line, "HAND 1  YOU 0"))  # held for the result time
         self.clock.sleep(0.02)
-        self.assertEqual(self.rows()[1], "HAND 1  DRAW 0  YOU 0")
-        self.assertIsInstance(self.rows()[0], Face)
+        self.assertEqual(self.shown()[0::2], ("face", "HAND 1  YOU 0"))
 
     def test_the_result_time_is_the_games(self):
         screen = GameScreen(Shown(), self.clock, result_s=2.5)
         screen.result("rock", "paper", "win")
         self.clock.sleep(2.49)
-        self.assertIn(screen.content()[0][0], BANTER["win"])
+        self.assertIn(screen.content()[1], WIN)
 
     def test_banter_never_repeats_and_comes_from_its_outcomes_list(self):
         pick = random.Random(7)
@@ -340,32 +359,35 @@ class WhatItShows(unittest.TestCase):
         lines = []
         for outcome in outcomes:
             self.screen.result("rock", "paper", outcome)
-            lines.append(self.rows()[0])
+            lines.append(self.shown()[1])
             self.assertIn(lines[-1], BANTER[outcome])
         self.assertEqual([a for a, b in zip(lines, lines[1:]) if a == b], [])
         for outcome in ("win", "draw", "lose"):  # and every line gets its turn
             self.assertEqual({line for line, o in zip(lines, outcomes) if o == outcome},
                              set(BANTER[outcome]))
 
-    def test_no_result(self):
+    def test_no_result_and_the_score(self):
         self.screen.result(None, "rock", "unclear")
-        self.assertEqual(self.rows(), ["NO RESULT", "HAND 0  DRAW 0  YOU 0"])  # not counted
+        self.assertEqual(self.shown(), ("say", "NO RESULT", "HAND 0  YOU 0"))  # not counted
+        self.screen.result("rock", "rock", "draw")  # counted, not shown (as fake_game.py)
         self.screen.result("rock", "paper", "win")
+        self.screen.result("scissors", "paper", "lose")
         self.screen.cancelled("no SHOOT heard")
-        self.assertEqual(self.rows(), ["NO RESULT", "HAND 1  DRAW 0  YOU 0"])
+        self.assertEqual(self.shown(), ("say", "NO RESULT", "HAND 1  YOU 1"))
+        self.assertEqual(self.screen.score, {"win": 1, "draw": 1, "lose": 1})
 
     def test_a_late_result_keeps_the_next_ready(self):
         self.screen.ready(self.clock.now() + 2.0)
         self.screen.result("rock", "paper", "win")
-        self.assertIn(self.rows()[0], BANTER["win"])
+        self.assertIn(self.shown()[1], WIN)
         self.clock.sleep(RESULT_S + 0.01)
-        self.assertEqual(self.rows(), ["READY"])
+        self.assertEqual(self.shown(), ("say", "READY", None))
 
     def test_the_newest_wins(self):
         self.screen.result("rock", "paper", "win")
         self.clock.sleep(0.3)
         self.screen.beat(1)  # the next count starts before the result is over
-        self.assertEqual(self.rows(), ["ROCK"])
+        self.assertEqual(self.shown(), ("say", "ROCK", None))
 
     def test_the_thread_draws_only_changes(self):
         oled = self.screen.oled
@@ -386,6 +408,31 @@ class WhatItShows(unittest.TestCase):
         self.assertEqual(len(oled.images), 3)
         self.assertTrue(oled.closed)
 
+
+@unittest.skipIf(Image is None, "Pillow is not installed")
+class TheDrawing(unittest.TestCase):
+    """As tools/fake_game.py draws, which is proven bright on the panel."""
+
+    def setUp(self):
+        if not isinstance(font(30), ImageFont.FreeTypeFont):
+            self.skipTest("no DejaVu Sans Bold (or Arial Bold) here")
+
+    def test_exactly_as_fake_game(self):
+        fake, shown = fake_game_drawing()
+        texts = ["ROCK", "PAPER", "SCISSORS", "SHOOT!", "READY", "BOOTING", "NO GLOVE",
+                 "NO HAND"] + [line for lines in BANTER.values() for line in lines]
+        for text in texts:
+            with self.subTest(text=text):
+                fake["say"](text)
+                self.assertEqual(render(say_screen(text)).tobytes(), shown[-1].tobytes())
+                fake["say"](text, 30, "HAND 3  YOU 1")
+                self.assertEqual(render(say_screen(text, "HAND 3  YOU 1")).tobytes(),
+                                 shown[-1].tobytes())
+        for squint in (False, True):
+            with self.subTest(squint=squint):
+                fake["face"](squint)
+                self.assertEqual(render(face_screen(squint)).tobytes(), shown[-1].tobytes())
+
     def test_text_is_drawn_solid_on_the_1_bit_picture(self):
         modes = []
         real_init, real_text = ImageDraw.ImageDraw.__init__, ImageDraw.ImageDraw.text
@@ -400,32 +447,29 @@ class WhatItShows(unittest.TestCase):
 
         with mock.patch.object(ImageDraw.ImageDraw, "__init__", old_pillow), \
                 mock.patch.object(ImageDraw.ImageDraw, "text", text):
-            image = render((("PREDICTABLE", 48), ("HAND 1  DRAW 0  YOU 0", 16)))
-        self.assertEqual(image.mode, "1")
-        self.assertEqual(modes, [("1", "1")] * 2)  # no anti-aliasing, on any Pillow
+            say_image = render(say_screen("PREDICTABLE", "HAND 1  YOU 0"))
+            face_image = render(face_screen(False, "MAKE A FIST"))
+        self.assertEqual((say_image.mode, face_image.mode), ("1", "1"))
+        self.assertEqual(modes, [("1", "1")] * 3)  # no anti-aliasing, on any Pillow
 
-    def test_text_is_the_largest_size_that_fits_not_stretched(self):
-        if not isinstance(font(20), ImageFont.FreeTypeFont):
-            self.skipTest("no scalable font here: the text is small")
-        rows = [(word, 64) for word in ("ROCK", "PAPER", "SCISSORS", "SHOOT!", "READY")]
-        rows += [(line, 48) for lines in BANTER.values() for line in lines]
-        rows += [("CHALLENGE ME", 16), ("HAND 10  DRAW 10  YOU 10", 16)]
-        for text, h in rows:
-            with self.subTest(text=text):
-                size, lines = layout(text, 128, h)
-                words = text.split()
-                options = [(text,)] + [(" ".join(words[:i]), " ".join(words[i:]))
-                                       for i in range(1, len(words))]
-                bw, bh = block_size(lines, size)
-                self.assertTrue(bw <= 128 and bh <= h)  # it fits...
-                for option in options:  # ...and one size up nothing does
-                    bw, bh = block_size(option, size + 1)
-                    self.assertTrue(bw > 128 or bh > h, (option, size + 1))
-                box = render(((text, h),)).getbbox()
-                self.assertTrue(box[0] >= 0 and box[2] <= 128 and box[3] <= h, box)
-                self.assertLessEqual(box[3] - box[1], bh + 2)  # its own height: not stretched
-        rock = render((("ROCK", 64),)).getbbox()
-        self.assertGreaterEqual(rock[3] - rock[1], 24)  # still big from 1-2 m
+    def test_the_grin_clears_the_line_under_it(self):
+        for squint in (False, True):
+            with self.subTest(squint=squint):
+                line = Image.new("1", (128, 64))
+                small_line(ImageDraw.Draw(line), "CHALLENGE ME")
+                both = render(face_screen(squint, "CHALLENGE ME"))
+                face_only = ImageChops.subtract(both.convert("L"), line.convert("L"))
+                # at least one empty row between them (two with DejaVu, as on the Pi)
+                self.assertGreaterEqual(line.getbbox()[1] - face_only.getbbox()[3], 1)
+
+    def test_every_line_fits_the_width(self):
+        screens = [say_screen(text, "HAND 10  YOU 10")
+                   for text in ["SCISSORS"] + [line for lines in BANTER.values() for line in lines]]
+        screens += [face_screen(False, word) for word in STATUS_WORDS.values()]
+        for screen in screens:
+            with self.subTest(screen=screen):
+                box = render(screen).getbbox()
+                self.assertTrue(box[0] >= 1 and box[2] <= 127, box)  # nothing cut off
 
 
 class Events:
@@ -509,7 +553,7 @@ class InTheGame(unittest.TestCase):
         both.status("Make a fist")
         both.thrown("paper")
         self.assertEqual((cue.word, cue.hand_move, both.cues[1].move), ("ROCK", "paper", "paper"))
-        self.assertEqual(both.cues[1].content(), (("ROCK", 64),))
+        self.assertEqual(both.cues[1].content(), ("say", "ROCK", 30, None))
 
 
 @unittest.skipIf(Image is None, "Pillow is not installed")
@@ -622,8 +666,8 @@ class TheTestTool(unittest.TestCase):
         self.assertAlmostEqual(t[0], 5.0, delta=0.06)
         changes = [image.tobytes() for i, image in enumerate(oled.images)
                    if i == 0 or image.tobytes() != oled.images[i - 1].tobytes()]
-        self.assertEqual(len(changes), 7)  # a new frame every 0.8 s: 0, 0.8 ... 4.8
-        self.assertEqual(len(set(changes)), 2)  # grin, squint, grin...
+        self.assertEqual(len(changes), 9)  # grin 0.8 s, squint 0.4 s, grin...: 9 in 5 s
+        self.assertEqual(len(set(changes)), 2)  # just the two frames
         self.assertTrue(all(a != b for a, b in zip(changes, changes[1:])))
         self.assertTrue(oled.closed)
 
