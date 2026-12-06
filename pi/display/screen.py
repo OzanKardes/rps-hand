@@ -86,6 +86,7 @@ class GameScreen:
         self.status_text = None     # the game's state, as shown ("MAKE A FIST"), or None
         self.score = {"win": 0, "draw": 0, "lose": 0}  # the hand's
         self.last_line = None       # the last banter line
+        self.notice_text = None     # over everything until cleared: "BOOTING", "NO GLOVE"
         self.shown = None           # the rows on the screen
         self._lock = threading.Lock()
         self._wake = threading.Event()
@@ -144,12 +145,21 @@ class GameScreen:
             self._result(BANTER["unclear"], wait_for_gesture=False)
         self._wake.set()
 
+    def notice(self, text):
+        """Show text big over everything ("BOOTING", "NO GLOVE", "NO HAND": main.py
+        while it finds its parts) until notice(None)."""
+        with self._lock:
+            self.notice_text = text
+        self._wake.set()
+
     # --- What it shows --------------------------------------------------------------
 
     def content(self, now=None):
         """The rows on the screen at `now`: ((text or Face, height in pixels), ...)."""
         now = self.clock.now() if now is None else now
         with self._lock:
+            if self.notice_text:
+                return ((self.notice_text, HEIGHT),)
             latest = None
             for start, until, rows in self.items:  # the latest started, while it lasts
                 if start <= now <= until and (latest is None or start >= latest[0]):
@@ -160,11 +170,15 @@ class GameScreen:
                     (self.status_text or self._score(), HEIGHT - FACE_H))
 
     def start(self):
-        self._thread = threading.Thread(target=self._run, name="oled screen", daemon=True)
-        self._thread.start()
+        """Start the thread (once: main.py starts it early, run() again)."""
+        if self._thread is None and not self._stopping:
+            self._thread = threading.Thread(target=self._run, name="oled screen", daemon=True)
+            self._thread.start()
 
     def stop(self):
-        """Stop the thread and switch the screen off."""
+        """Stop the thread and switch the screen off (once)."""
+        if self._stopping:
+            return
         self._stopping = True
         self._wake.set()
         if self._thread is not None:

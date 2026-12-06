@@ -50,6 +50,9 @@ class Round:
         return self.final_decision.move if self.final_decision else ""
 
 
+LOUD = ("ERROR", "WAIT", "STOP", "OLED")  # main.py --quiet still prints these (the OLED
+                                          # only speaks when it isn't there)
+
 FIELDS = [
     "round", "policy", "outcome",
     "predicted_shoot_s", "sh_s", "vowel_s", "confirmed_s",
@@ -78,7 +81,7 @@ class RoundLog:
 
     def __init__(self, clock, t0, csv_path=None, out=print, quiet=False):
         self.clock, self.t0, self.out = clock, t0, out
-        self.quiet = quiet          # main.py --quiet: print only ERROR lines (the cue shows)
+        self.quiet = quiet          # main.py --quiet: print only LOUD lines (the cue shows)
         self.rounds = []            # every Round written, for the tests
         self.csv_path = csv_path
         self._file = self._csv = None
@@ -93,8 +96,10 @@ class RoundLog:
         return "-" if t is None else f"{t - self.t0:.3f}s"
 
     def say(self, tag, message):
-        """Print one event line, stamped with the current time (when quiet, only errors)."""
-        if self.quiet and tag != "ERROR":
+        """Print one event line, stamped with the current time (when quiet, only the
+        LOUD ones: errors, waits for missing hardware, why the game stopped, and a
+        missing OLED)."""
+        if self.quiet and tag not in LOUD:
             return
         self.out(f"[{self.clock.now() - self.t0:8.3f}s] {tag:<7}{message}")
 

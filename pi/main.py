@@ -19,6 +19,12 @@ Run from the repo root with the venv active:
         # the human beckons, palm up; the hand beckons back; each fist starts a count
     python pi/main.py --hand real --beats metronome --oled ssd1306
         # the state, ROCK ... SHOOT!, the result and the score on the robot's OLED
+    bash deploy/run_demo.sh
+        # the demo the robot plays on boot (deploy/README.md): --wait-for-hardware
+        # shows NO GLOVE / NO HAND on the OLED until they answer
+
+SIGTERM (systemctl stop, a shutdown) stops the game as Ctrl+C does: the hand goes
+to REST and relaxes, the OLED goes off, the CSV is closed.
 
 Each part is chosen with a flag. The real ones are only imported when their flag
 asks for them, so swapping a real part in means writing its file and passing the
@@ -28,7 +34,9 @@ flag - never editing this one. Settings are in config.py.
 import argparse
 import dataclasses
 import random
+import signal
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -44,7 +52,13 @@ from control.round_log import RoundLog  # noqa: E402
 from control.state_machine import Game, run  # noqa: E402
 
 DEMO_SCRIPT = PI / "vision" / "scripts" / "demo_190512.csv"
+RETRY_S = 3.0  # --wait-for-hardware: look for a missing device again this often
 GLOVE_BUS = 2  # the glove's own I2C bus (Pi pins 7 SDA, 29 SCL; dtoverlay=i2c2-pi5,pins_4_5). The PCA9685 stays on bus 1
+
+
+class Missing(SystemExit):
+    """A device that isn't there. Uncaught, it stops main.py with its message, as
+    sys.exit() does; with --wait-for-hardware, need() looks again every RETRY_S."""
 
 
 def parse_args():
@@ -106,6 +120,11 @@ def parse_args():
                          "PCA9685), with this controller: the state, ROCK ... SHOOT!, the result "
                          "and the score (display/screen.py). Without the screen it warns once "
                          "and plays on. Check the wiring first: tools/oled_test.py. Default: off")
+    ap.add_argument("--wait-for-hardware", action="store_true",
+                    help="if the glove (bus 2) or the PCA9685 (bus 1) isn't there at the start, "
+                         "show NO GLOVE / NO HAND on the OLED and in the log and look again "
+                         f"every {RETRY_S:g} s instead of stopping (for starting on boot: "
+                         "deploy/). The OLED says BOOTING until then")
     ap.add_argument("--quiet", action="store_true",
                     help="hide the log lines, so only the cue, the results and errors show")
     ap.add_argument("--stream", action="store_true",
@@ -199,9 +218,15 @@ def beat_interval_s(args):
 
 
 def make_hand(args, config, clock, say):
+    """The hand. The real one's PCA9685 is looked for now, so a missing board stops
+    main.py here (or is waited for, need()), not once the game has begun."""
     if args.hand == "real":
-        from control.real_hand import RealHand
-        return RealHand(say=say)
+        from control.real_hand import STAGGER_MS, RealHand
+        from control.servo_hand import ServoHand
+        servos = ServoHand(stagger_ms=STAGGER_MS, say=say)  # RuntimeError: nothing at 0x40
+        if servos.driver.dry_run and args.wait_for_hardware:
+            raise Missing("no PCA9685 to drive here (no smbus2 or no /dev/i2c-1, see above)")
+        return RealHand(servos, say=say)
     from control.fake_hand import FakeHand
     return FakeHand(config, clock, say)
 
@@ -246,8 +271,8 @@ def make_glove(args, config):
         from glove.ads1115 import ADS1115
         source = ADS1115(bus=GLOVE_BUS)
         if source.dry_run:
-            sys.exit("--glove live: no ADS1115 to read here (see above). "
-                     "For a dry run use --glove fake")
+            raise Missing("--glove live: no ADS1115 to read here (see above). "
+                          "For a dry run use --glove fake")
         cal = None  # parse_args() makes sure there is a --glove-pid
     else:
         from glove.fake_glove import FIST_V, OPEN_V, FakeGlove
@@ -273,8 +298,8 @@ def make_imu(args):
     imu = MPU6500(bus=GLOVE_BUS)
     if imu.dry_run:
         need = "--beats imu" if args.beats == "imu" else "--start duel (palm up)"
-        sys.exit(f"{need}: no MPU-6500 to read here (see above). "
-                 "For a dry run use --beats imu-fake")
+        raise Missing(f"{need}: no MPU-6500 to read here (see above). "
+                      "For a dry run use --beats imu-fake")
     return imu
 
 
@@ -293,20 +318,78 @@ def make_beats(args, imu, clock, say):
     return FileAudio(args.audio[1], clock)
 
 
+def need(make, shown, args, screen, log, sleep=time.sleep):
+    """make() a device. Without --wait-for-hardware that is all: if the device is
+    missing, main.py stops as it always has. With it, `shown` ("NO GLOVE") goes on
+    the OLED and in the log, and make() is tried again every RETRY_S until the
+    device answers."""
+    if not args.wait_for_hardware:
+        return make()
+    waited, said = 0.0, None
+    while True:
+        try:
+            device = make()
+        except (Missing, RuntimeError, OSError) as e:
+            if str(e) != said:  # once, and again only if the reason changes
+                log.say("WAIT", f"{shown}: {e} (looking again every {RETRY_S:g} s)")
+                said = str(e)
+            if screen is not None:
+                screen.notice(shown)
+            sleep(RETRY_S)
+            waited += RETRY_S
+            continue
+        if said is not None:
+            log.say("WAIT", f"{shown.split()[-1].lower()} found after ~{waited:g} s")
+        if screen is not None:
+            screen.notice("BOOTING")
+        return device
+
+
+def stop_on_sigterm():
+    """SIGTERM (systemctl stop, a shutdown) stops the game as Ctrl+C does: run()
+    then puts the hand at REST, switches the OLED off and closes the CSV. Only the
+    first one: it can't interrupt that. Returns the handler it replaces."""
+    def handler(signum, frame):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        raise KeyboardInterrupt("SIGTERM")
+    return signal.signal(signal.SIGTERM, handler)
+
+
 def main():
     args = parse_args()
     config = dataclasses.replace(CONFIG, policy=args.policy)
-    glove = make_glove(args, config)  # first: it may stop with a hint
-    imu = make_imu(args)              # this too
-    if args.start == "duel" and glove.cal.palm_up is None:
-        sys.exit(f"--start duel: {glove.cal.pid} has no palm calibration. Make one with:  "
-                 f"python tools/calibrate_palm.py --pid {glove.cal.pid}")
     clock = Clock()
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
     csv_path = REPO / config.log_dir / f"game_{stamp}.csv"
     log = RoundLog(clock, clock.now(), csv_path, quiet=args.quiet)
+    old_sigterm = stop_on_sigterm()
+    screen = None  # --oled: opened first, to say BOOTING (or NO GLOVE, NO HAND) at once
+    try:
+        if args.oled != "off":
+            screen = make_screen(args.oled, clock, config,
+                                 lambda message: log.say("OLED", message))
+            if screen is not None:
+                screen.notice("BOOTING")
+                screen.start()
+        play(args, config, clock, log, csv_path, stamp, screen)
+    except KeyboardInterrupt as e:  # Ctrl+C, or SIGTERM, before the game began
+        log.say("STOP", f"{e.args[0] if e.args else 'Ctrl+C'} before the game began")
+    finally:
+        if screen is not None:
+            screen.stop()  # the OLED off (run() has, if the game began)
+        log.close()
+        signal.signal(signal.SIGTERM, old_sigterm)
 
-    hand = make_hand(args, config, clock, lambda message: log.say("HAND", message))
+
+def play(args, config, clock, log, csv_path, stamp, screen):
+    """Find the parts (waiting for missing ones with --wait-for-hardware), then play."""
+    glove = need(lambda: make_glove(args, config), "NO GLOVE", args, screen, log)
+    imu = need(lambda: make_imu(args), "NO GLOVE", args, screen, log)  # on the glove's bus
+    if args.start == "duel" and glove.cal.palm_up is None:
+        sys.exit(f"--start duel: {glove.cal.pid} has no palm calibration. Make one with:  "
+                 f"python tools/calibrate_palm.py --pid {glove.cal.pid}")
+    hand = need(lambda: make_hand(args, config, clock, lambda message: log.say("HAND", message)),
+                "NO HAND", args, screen, log)
     vision = make_vision(args, config, clock, lambda message: log.say("VISION", message))
     beat_source = {"audio": "AUDIO", "metronome": "METRO"}.get(args.beats, "IMU")
     beats = make_beats(args, imu, clock, lambda message: log.say(beat_source, message))
@@ -323,11 +406,8 @@ def main():
         if palm is not beats:
             parts.append(palm)
         challenge = Challenge(palm, glove, glove.cal.palm_up)
-    screen = None  # --oled: gets the cue's events too, and runs alongside as a part
-    if args.oled != "off":
-        screen = make_screen(args.oled, clock, config, lambda message: log.say("OLED", message))
-        if screen is not None:
-            parts.append(screen)
+    if screen is not None:  # --oled: gets the cue's events too, and runs alongside as a part
+        parts.append(screen)
     game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source,
                 judge=args.judge, cue=combine(cue, screen), beat_s=beat_interval_s(args),
                 start=args.start,
@@ -371,6 +451,8 @@ def main():
                              guesser="glove" if args.vision == "off" else
                              "camera+glove" if glove else "camera")
         log.say("START", f"play test for {args.person}: after each round, type what you threw")
+    if screen is not None:
+        screen.notice(None)  # BOOTING is over: the game shows
     try:
         run(game, beats, hand, vision, log,
             after_round=play_test.after_round if play_test else None, window=window,

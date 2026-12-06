@@ -47,6 +47,7 @@ proves messy.
 | `pi/audio/`  | Cadence / onset detection                            |
 | `pi/control/`| State machine, decision policies, hand interface     |
 | `pi/display/`| The robot's OLED: driver (`oled.py`) and what it shows (`screen.py`) |
+| `deploy/`    | Start the game on boot on the Pi, no laptop: `run_demo.sh` (the flags), the systemd service, install/uninstall (`deploy/README.md`) |
 | `pi/tests/`  | Unit and contract tests                              |
 | `training/`  | Dataset loader, model, train/eval, export            |
 | `tools/`     | Data logger, labelling, latency measurement; `mirror_hand.py`: the real hand copies (or with `--counter` beats) the glove live, `python3 tools/mirror_hand.py --pid p01 [--counter] [--dry-run]` |
@@ -104,6 +105,9 @@ venv active:
     # the game on the robot's own 128x64 OLED (check the wiring first: tools/oled_test.py)
     python pi/main.py --hand real --beats metronome --oled ssd1306
 
+    # the demo the robot plays on boot, with no laptop (install it: deploy/README.md)
+    bash deploy/run_demo.sh
+
 | Flag | Choices | Default |
 |---|---|---|
 | `--vision` | `fake`, `real`, `off` (no camera: the glove alone decides and judges; needs `--glove`) | `fake` |
@@ -121,7 +125,8 @@ venv active:
 | `--glove-pid` | whose glove calibration (`data/glove_calib/<pid>.json`); needed for `live` | the fake glove's own volts |
 | `--cue` | `on`: on each beat the game counts, ROCK / PAPER / SCISSORS as one big line with a beep (`\a`; over SSH it plays on the laptop), SHOOT! when the clock reaches the predicted SHOOT time, and after each round the result in plain words, e.g. `YOU: rock   HAND: paper   -> HAND WINS` (`pi/control/cue.py`). With `--beats metronome`, also READY two beats before each beat 1 (the first round starts two beats after the game does); `off` | `on` with `--beats metronome`, else `off` |
 | `--start` | how a round starts. `duel`: the human beckons the hand – palm up, both fingers curl and open twice within 2.5 s – the hand beckons back, then each count starts once the glove reads a fist for 0.3 s; `fist`: straight to the fist; `now`: the first beat, as always. With `duel`/`fist` the IMU's beats are ignored until the fist (the first pump after it is beat 1), the metronome starts at the fist, and the cue line and the window show "Challenge me", "Challenge accepted", "Make a fist". `duel` and `fist` need `--glove live`; `duel` also the glove's IMU and its palm calibration (`tools/calibrate_palm.py`) | `now` |
-| `--quiet` | hide the log lines, so only the cue, the results and errors show; needs the cue on | off |
+| `--quiet` | hide the log lines, so only the cue, the results and errors show (and the waits for missing hardware, why the game stopped, and a missing OLED); needs the cue on | off |
+| `--wait-for-hardware` | if the glove (bus 2: the ADS1115, and the MPU-6500 when it is used) or the PCA9685 (bus 1) isn't there at the start, show NO GLOVE / NO HAND on the OLED and in the log and look again every 3 s instead of stopping; the OLED says BOOTING from the moment it opens until the game begins. For starting on boot (`deploy/`) | off |
 | `--stream` | `--vision real` only: serves exactly what `--show` draws as an MJPEG stream at `http://<pi>:8000` (`pi/vision/stream.py`), so a laptop browser can be the demo screen; needs no screen. The game loop only hands the stream a picture to draw (at most every 33 ms), and the drawing and JPEG encoding run in the stream's thread. Stop with Ctrl+C. Anyone on the network can watch | off |
 | `--show` | `--vision real` only: a camera window, scaled up 2x, with the model's top label and a bar per class, the cue word large while it is current, the last result and the camera and model fps (`pi/vision/display.py`); with `--beats metronome`, also READY and, between rounds, a thin bar that fills up until the next one starts. Drawn from the game loop at most every 33 ms; q in the window stops the game as Ctrl+C does. Needs a screen: the Pi's desktop, or `DISPLAY=:0` over SSH. Without the game: `tools/camera_view.py` | off |
 | `--oled` | `ssd1306` or `sh1106` (the screen's controller): the game, with attitude, on the robot's 128x64 I2C OLED, on bus 1 at 0x3C beside the PCA9685 (`pi/display/`). Big enough to read from 1–2 m. Waiting (at the start, between rounds, and in the `--start duel`/`fist` states): an evil grin that squints every 0.8 s, with CHALLENGE ME / ACCEPTED / MAKE A FIST small underneath, or with `--start now` the score. Then ROCK / PAPER / SCISSORS / SHOOT! on the beats (READY with the metronome), the hand's throw big once SHOOT! has shown for 0.25 s, and after the judge a line of banter (`LOLLL`, `SKILL ISSUE`, `LUCKY`, `...REMATCH`, ...: the `BANTER` lists at the top of `pi/display/screen.py`), never the same twice in a row, held for the result time with the score small underneath. It gets the same events as the cue line (plus `thrown`, which the cue line doesn't print), so the game doesn't change; it draws and sends from threads of its own, sharing the bus lock with the PCA9685 32 bytes at a time. Without the screen (or smbus2 or Pillow) it warns once and plays on. Which controller, and the face: `tools/oled_test.py` | `off` |
@@ -129,7 +134,8 @@ venv active:
 
 It prints every event (beats, state changes, decisions, hand commands), a summary
 per round, and writes `results/game_<date>.csv` (columns in
-`pi/control/README.md`). Ctrl+C stops it safely. All settings are in
+`pi/control/README.md`). Ctrl+C stops it safely, and so does SIGTERM (`systemctl stop`,
+a shutdown): the hand to REST, the OLED off, the CSV closed. All settings are in
 `pi/config.py`.
 
 Tests, no mic, camera or hand needed (from `pi/`):

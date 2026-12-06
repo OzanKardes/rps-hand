@@ -523,9 +523,10 @@ def run(game, audio, hand, vision, log, after_round=None, window=None, parts=())
                 log.say("STOP", "q in the camera window")
                 game.interrupt("q pressed")
                 break
-    except KeyboardInterrupt:
-        log.say("STOP", "Ctrl+C")
-        game.interrupt("Ctrl+C")
+    except KeyboardInterrupt as e:  # Ctrl+C, or SIGTERM (main.py raises it for that too)
+        why = e.args[0] if e.args else "Ctrl+C"
+        log.say("STOP", why)
+        game.interrupt(why)
     except Exception as e:
         log.say("ERROR", f"{type(e).__name__}: {e}")
         game.interrupt(f"error: {type(e).__name__}")
@@ -546,10 +547,11 @@ def drop_old_audio(audio):
 
 
 def stop_safely(hand, vision, audio, log, glove=None, window=None, parts=()):
-    """hand.safe_stop() first - a second Ctrl+C can't interrupt it - then the rest.
-    A failing step is logged and the next one still runs."""
+    """hand.safe_stop() first - a second Ctrl+C (or a SIGTERM) can't interrupt it -
+    then the rest. A failing step is logged and the next one still runs."""
     in_main_thread = threading.current_thread() is threading.main_thread()
     old_handler = signal.signal(signal.SIGINT, signal.SIG_IGN) if in_main_thread else None
+    old_term = signal.signal(signal.SIGTERM, signal.SIG_IGN) if in_main_thread else None
     steps = [("hand.safe_stop", hand.safe_stop), ("vision.stop", vision.stop),
              ("audio.stop", audio.stop)]
     if glove is not None:
@@ -566,4 +568,5 @@ def stop_safely(hand, vision, audio, log, glove=None, window=None, parts=()):
     finally:
         if in_main_thread:
             signal.signal(signal.SIGINT, old_handler or signal.default_int_handler)
+            signal.signal(signal.SIGTERM, old_term or signal.SIG_DFL)
         log.close()
