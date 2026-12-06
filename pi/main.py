@@ -17,6 +17,8 @@ Run from the repo root with the venv active:
     python pi/main.py --beats metronome --quiet        # only the cue (ROCK ... SHOOT!) and results
     python pi/main.py --start duel --beats imu --glove live --glove-pid g01
         # the human beckons, palm up; the hand beckons back; each fist starts a count
+    python pi/main.py --hand real --beats metronome --oled ssd1306
+        # the state, ROCK ... SHOOT!, the result and the score on the robot's OLED
 
 Each part is chosen with a flag. The real ones are only imported when their flag
 asks for them, so swapping a real part in means writing its file and passing the
@@ -36,7 +38,7 @@ sys.path.insert(0, str(PI))  # so "control.x", "vision.x" and "audio.x" import f
 
 from clock import Clock  # noqa: E402
 from config import CONFIG  # noqa: E402
-from control.cue import Cue  # noqa: E402
+from control.cue import Cue, combine  # noqa: E402
 from control.decision import make_policy  # noqa: E402
 from control.round_log import RoundLog  # noqa: E402
 from control.state_machine import Game, run  # noqa: E402
@@ -99,6 +101,11 @@ def parse_args():
                          "starts each count; fist: straight to the fist; now: the first beat, "
                          "as always (default). duel and fist need --glove live; duel also the "
                          "glove's IMU and its palm calibration (tools/calibrate_palm.py)")
+    ap.add_argument("--oled", choices=["ssd1306", "sh1106", "off"], default="off",
+                    help="show the game on the robot's 128x64 I2C OLED (bus 1, 0x3C, beside the "
+                         "PCA9685), with this controller: the state, ROCK ... SHOOT!, the result "
+                         "and the score (display/screen.py). Without the screen it warns once "
+                         "and plays on. Check the wiring first: tools/oled_test.py. Default: off")
     ap.add_argument("--quiet", action="store_true",
                     help="hide the log lines, so only the cue, the results and errors show")
     ap.add_argument("--stream", action="store_true",
@@ -197,6 +204,19 @@ def make_hand(args, config, clock, say):
         return RealHand(say=say)
     from control.fake_hand import FakeHand
     return FakeHand(config, clock, say)
+
+
+def make_screen(driver, clock, say):
+    """--oled: the game on the robot's OLED (display/screen.py), or None, after one
+    warning, if there is no screen to show it on."""
+    try:
+        from display.oled import Oled
+        from display.screen import GameScreen
+    except ImportError as e:  # no Pillow
+        say(f"{e}; carrying on without the OLED (pip install pillow)")
+        return None
+    oled = Oled(driver, say=say)
+    return GameScreen(oled, clock) if oled.found else None
 
 
 def make_vision(args, config, clock, say):
@@ -301,8 +321,14 @@ def main():
         if palm is not beats:
             parts.append(palm)
         challenge = Challenge(palm, glove, glove.cal.palm_up)
+    screen = None  # --oled: gets the cue's events too, and runs alongside as a part
+    if args.oled != "off":
+        screen = make_screen(args.oled, clock, lambda message: log.say("OLED", message))
+        if screen is not None:
+            parts.append(screen)
     game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source,
-                judge=args.judge, cue=cue, beat_s=beat_interval_s(args), start=args.start,
+                judge=args.judge, cue=combine(cue, screen), beat_s=beat_interval_s(args),
+                start=args.start,
                 challenge=challenge,
                 restart_beats=getattr(beats, "restart", None) if args.start != "now" else None)
 
@@ -314,9 +340,10 @@ def main():
     beats_name = args.beats + {"audio": f" ({' '.join(args.audio)})",
                                "metronome": f" ({args.bpm:g} bpm, {args.round_gap_s:g} s gap)",
                                }.get(args.beats, "")
+    oled_name = args.oled if screen or args.oled == "off" else f"{args.oled} (not found)"
     log.say("START", f"start {args.start}, vision {vision_name}, hand {args.hand}, "
                      f"beats {beats_name}, glove {glove_name}, judge {args.judge}, "
-                     f"cue {args.cue}, policy {config.policy}")
+                     f"cue {args.cue}, oled {oled_name}, policy {config.policy}")
     log.say("START", f"timing log: {csv_path}")
     window = None
     if args.show or args.stream:

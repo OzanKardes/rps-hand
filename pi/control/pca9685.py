@@ -11,6 +11,10 @@ long the pulse is, so ON is always 0 and OFF is the pulse length in counts.
 The board keeps sending the pulses by itself, even after this program exits,
 until it is told otherwise (all_off()).
 
+The bus is shared with the OLED (display/oled.py, at 0x3C), and the hand writes
+from more than one thread, so each write holds the bus's lock (lock_for(bus)) for
+that one transfer.
+
 Dry run: nothing is sent and each pulse is printed instead, when dry_run=True
 or when this is not a Pi (smbus2 won't import, or there is no /dev/i2c-1). On a
 Pi where nothing answers at the address, it raises unless dry_run=True.
@@ -21,6 +25,7 @@ Try it (on a real board the servo on that channel WILL move):
 
 import argparse
 import os
+import threading
 import time
 
 # --- Registers (datasheet section 7.3) -------------------------------------------
@@ -42,12 +47,23 @@ OSC_HZ = 25_000_000  # the internal oscillator. Real chips can be a few % off, s
                      # commanded values absorbs this; recalibrate after swapping the board.
 MIN_US, MAX_US = 400, 3500  # every pulse is clamped to this range
 
+_BUS_LOCKS = {}
+_BUS_LOCKS_GUARD = threading.Lock()
+
+
+def lock_for(bus):
+    """The lock for I2C bus number `bus`, shared by every driver on it (this one and
+    display/oled.py), so that their writes never overlap. Hold it for one transfer."""
+    with _BUS_LOCKS_GUARD:
+        return _BUS_LOCKS.setdefault(bus, threading.Lock())
+
 
 class PCA9685:
     """One PCA9685 board. dry_run is True if pulses are printed instead of sent."""
 
     def __init__(self, bus=1, address=0x40, freq_hz=50, dry_run=False, say=None):
         self.address = address
+        self.lock = lock_for(bus)  # shared with the OLED on the same bus
         self.say = say or (lambda message: print(f"[pca9685] {message}"))
         self.bus = None  # the smbus2 connection (None in a dry run)
         self.dry_run = dry_run
@@ -68,7 +84,8 @@ class PCA9685:
             return self._fall_back(f"no {device} (on a Pi: enable I2C in raspi-config)")
         self.bus = SMBus(bus)
         try:
-            self.bus.read_byte_data(self.address, MODE1)  # does anything answer at this address?
+            with self.lock:
+                self.bus.read_byte_data(self.address, MODE1)  # does anything answer here?
         except OSError as e:
             self.bus.close()
             self.bus = None
@@ -82,7 +99,8 @@ class PCA9685:
     def _write(self, register, value):
         """Write one byte to one register (nothing is sent in a dry run)."""
         if self.bus:
-            self.bus.write_byte_data(self.address, register, value)
+            with self.lock:
+                self.bus.write_byte_data(self.address, register, value)
 
     def set_frequency(self, hz):
         """Set the PWM frequency: 50 Hz for servos, i.e. one pulse every 20 ms."""
@@ -116,8 +134,9 @@ class PCA9685:
             # The channel's 4 registers in one write (auto-increment): ON_L, ON_H,
             # OFF_L, OFF_H. Turn on at count 0, off at count `off` (split into its low
             # and high byte). Writing OFF_H also clears FULL_OFF if all_off() set it.
-            self.bus.write_i2c_block_data(self.address, LED0_ON_L + 4 * channel,
-                                          [0, 0, off & 0xFF, off >> 8])
+            with self.lock:
+                self.bus.write_i2c_block_data(self.address, LED0_ON_L + 4 * channel,
+                                              [0, 0, off & 0xFF, off >> 8])
         return us
 
     def all_off(self):

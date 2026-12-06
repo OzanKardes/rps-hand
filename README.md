@@ -46,6 +46,7 @@ proves messy.
 | `pi/vision/` | Capture, preprocessing, inference                    |
 | `pi/audio/`  | Cadence / onset detection                            |
 | `pi/control/`| State machine, decision policies, hand interface     |
+| `pi/display/`| The robot's OLED: driver (`oled.py`) and what it shows (`screen.py`) |
 | `pi/tests/`  | Unit and contract tests                              |
 | `training/`  | Dataset loader, model, train/eval, export            |
 | `tools/`     | Data logger, labelling, latency measurement; `mirror_hand.py`: the real hand copies (or with `--counter` beats) the glove live, `python3 tools/mirror_hand.py --pid p01 [--counter] [--dry-run]` |
@@ -100,6 +101,9 @@ venv active:
     # over SSH with no monitor: the same picture in a laptop browser at http://<pi>:8000
     python pi/main.py --vision real --beats metronome --stream
 
+    # the game on the robot's own 128x64 OLED (check the wiring first: tools/oled_test.py)
+    python pi/main.py --hand real --beats metronome --oled ssd1306
+
 | Flag | Choices | Default |
 |---|---|---|
 | `--vision` | `fake`, `real`, `off` (no camera: the glove alone decides and judges; needs `--glove`) | `fake` |
@@ -120,6 +124,7 @@ venv active:
 | `--quiet` | hide the log lines, so only the cue, the results and errors show; needs the cue on | off |
 | `--stream` | `--vision real` only: serves exactly what `--show` draws as an MJPEG stream at `http://<pi>:8000` (`pi/vision/stream.py`), so a laptop browser can be the demo screen; needs no screen. The game loop only hands the stream a picture to draw (at most every 33 ms), and the drawing and JPEG encoding run in the stream's thread. Stop with Ctrl+C. Anyone on the network can watch | off |
 | `--show` | `--vision real` only: a camera window, scaled up 2x, with the model's top label and a bar per class, the cue word large while it is current, the last result and the camera and model fps (`pi/vision/display.py`); with `--beats metronome`, also READY and, between rounds, a thin bar that fills up until the next one starts. Drawn from the game loop at most every 33 ms; q in the window stops the game as Ctrl+C does. Needs a screen: the Pi's desktop, or `DISPLAY=:0` over SSH. Without the game: `tools/camera_view.py` | off |
+| `--oled` | `ssd1306` or `sh1106` (the screen's controller): the game on the robot's 128x64 I2C OLED, on bus 1 at 0x3C beside the PCA9685 (`pi/display/`). Big enough to read from 1–2 m: CHALLENGE ME / ACCEPTED / MAKE A FIST before a count, ROCK / PAPER / SCISSORS / SHOOT! on each beat (and READY with the metronome), then the result for 1 s (`YOU: PAPER`, `HAND: SCISSORS`, `HAND WINS`), and between rounds a small score at the bottom (`HAND 2  DRAW 1  YOU 0`). It gets the same events as the cue line, so the game doesn't change; it draws and sends from threads of its own, sharing the bus lock with the PCA9685 32 bytes at a time. Without the screen (or smbus2 or Pillow) it warns once and plays on. Which controller: `tools/oled_test.py` | `off` |
 | `--judge` | who judges the human's throw for win/lose: `camera`, `glove` (alone), `fused` (both, `pi/fusion.py`), or `auto`: the glove with `--vision off`, fused with a camera and a glove, else the camera. `glove`/`fused` need `--glove`; `camera`/`fused` need a camera | `auto` |
 
 It prints every event (beats, state changes, decisions, hand commands), a summary

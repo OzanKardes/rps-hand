@@ -10,6 +10,15 @@ Subfolders:
   fake and real hands, the timing log
 - `glove/` – the opponent's flex-sensor glove: ADS1115 driver, fake glove, and
   calibration, shape, confidence and hold time (in the game with `main.py --glove`)
+- `display/` – the robot's 128x64 I2C OLED (`main.py --oled`): `oled.py`, a
+  small SSD1306/SH1106 driver on smbus2 and Pillow that sends only the pages that
+  changed, from its own thread; `screen.py`, the game on it (the cue's events,
+  the result and the score). Wiring: VCC 3.3 V, GND, SDA pin 3, SCL pin 5, the
+  same bus as the PCA9685; `i2cdetect -y 1` should list 3c and 40. A full screen
+  is ~1 KB, ~100 ms at the Pi's default 100 kHz: `dtparam=i2c_arm_baudrate=400000`
+  in `/boot/firmware/config.txt` makes it four times faster (the PCA9685 is fine
+  with that). The text needs `sudo apt install fonts-dejavu-core` (Pillow's own
+  font is small); check the screen with `tools/oled_test.py`
 - `tests/` – unit and contract tests (no mic, camera or hand needed)
 
 Files:

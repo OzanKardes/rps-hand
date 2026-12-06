@@ -14,6 +14,9 @@ at once and never waiting, so the game loop isn't delayed; main.py --quiet hides
 the log lines but not these. It also remembers them for the camera window
 (main.py --show): current() is the big word while it is current, result_line
 the last round's result. With out=None it only remembers (--show with --cue off).
+
+The game has one cue; combine() makes one of several (main.py: the cue line and
+the OLED on the robot, display/screen.py), each getting every event.
 """
 
 from clock import Clock
@@ -90,3 +93,39 @@ class Cue:
     def _print(self, line):
         if self.out is not None:
             self.out(line)
+
+
+def combine(*cues):
+    """The cues given (None for one that isn't there) as the game's one cue: None if
+    there are none, the one if there is one, else Cues of them."""
+    cues = [cue for cue in cues if cue is not None]
+    return None if not cues else cues[0] if len(cues) == 1 else Cues(cues)
+
+
+class Cues:
+    """Several cues as one: each of the game's cue events goes to every one, in order."""
+
+    def __init__(self, cues):
+        self.cues = list(cues)
+
+    def status(self, text):
+        self._each("status", text)
+
+    def ready(self, beat_1):
+        self._each("ready", beat_1)
+
+    def beat(self, n):
+        self._each("beat", n)
+
+    def shoot(self):
+        self._each("shoot")
+
+    def result(self, human, hand, result):
+        self._each("result", human, hand, result)
+
+    def cancelled(self, why):
+        self._each("cancelled", why)
+
+    def _each(self, event, *args):
+        for cue in self.cues:
+            getattr(cue, event)(*args)

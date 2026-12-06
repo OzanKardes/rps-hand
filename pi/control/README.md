@@ -28,7 +28,9 @@ Files:
   result in plain words (or `NO RESULT` and why). It only prints, so it never
   delays the game loop. With the metronome, READY comes the same way two beats
   before each beat 1. It also keeps the current word and the last result for
-  the camera window (`--show`), even with `--cue off`
+  the camera window (`--show`), even with `--cue off`. `combine()` gives the
+  game one cue made of several, each getting every event: the cue line and the
+  robot's OLED (`--oled`, `pi/display/screen.py`)
 - `play_test.py` – `main.py --play-test`: after each round, ask what the player
   really threw and score the camera (below)
 - `metronome.py` – `main.py --beats metronome`: the hand counts the rounds
