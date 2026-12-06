@@ -5,7 +5,9 @@ SCISSORS) and for SHOOT! once the clock reaches the predicted SHOOT time, each
 followed by the terminal bell (\\a), so a beep plays (over SSH, on the laptop).
 With the metronome, whose times are known, READY comes the same way two beats
 before each beat 1.
-Once the result is judged, one line in plain words:
+When the hand is sent its throw, nothing is printed (thrown() only remembers the
+move, for the OLED's sake: it shows it). Once the result is judged, one line in
+plain words:
 
     YOU: rock   HAND: paper   -> HAND WINS
 
@@ -42,6 +44,7 @@ class Cue:
         self.word = self.word_until = None  # the last big word, and until when it is current
         self.result_line = None             # the last round's result line
         self.status_text = None             # --start fist/duel: "Make a fist", ... or None
+        self.hand_move = None               # the throw the hand was last sent
 
     def current(self):
         """The big word while it is current: from its cue until the next cue line (the
@@ -68,6 +71,10 @@ class Cue:
 
     def shoot(self):
         self._big("SHOOT!")
+
+    def thrown(self, move):
+        """The hand was sent its throw (again, after a revision). Not printed."""
+        self.hand_move = move
 
     def result(self, human, hand, result):
         """human: the throw the judge saw (None if it couldn't tell); hand: the move
@@ -119,6 +126,9 @@ class Cues:
 
     def shoot(self):
         self._each("shoot")
+
+    def thrown(self, move):
+        self._each("thrown", move)
 
     def result(self, human, hand, result):
         self._each("result", human, hand, result)

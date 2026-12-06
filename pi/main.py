@@ -206,7 +206,7 @@ def make_hand(args, config, clock, say):
     return FakeHand(config, clock, say)
 
 
-def make_screen(driver, clock, say):
+def make_screen(driver, clock, config, say):
     """--oled: the game on the robot's OLED (display/screen.py), or None, after one
     warning, if there is no screen to show it on."""
     try:
@@ -216,7 +216,9 @@ def make_screen(driver, clock, say):
         say(f"{e}; carrying on without the OLED (pip install pillow)")
         return None
     oled = Oled(driver, say=say)
-    return GameScreen(oled, clock) if oled.found else None
+    if not oled.found:
+        return None
+    return GameScreen(oled, clock, result_s=config.result_hold_ms / 1000)
 
 
 def make_vision(args, config, clock, say):
@@ -323,7 +325,7 @@ def main():
         challenge = Challenge(palm, glove, glove.cal.palm_up)
     screen = None  # --oled: gets the cue's events too, and runs alongside as a part
     if args.oled != "off":
-        screen = make_screen(args.oled, clock, lambda message: log.say("OLED", message))
+        screen = make_screen(args.oled, clock, config, lambda message: log.say("OLED", message))
         if screen is not None:
             parts.append(screen)
     game = Game(hand, vision, policy, log, config, clock, glove=glove, beat_source=beat_source,

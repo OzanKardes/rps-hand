@@ -41,7 +41,8 @@ with --vision off the camera reading is always None, so the glove decides alone.
 The result is judged by the camera, the glove alone, or both fused (--judge).
 With a cue (main.py --cue, control/cue.py), each beat counted prints ROCK, PAPER
 or SCISSORS, the first tick at the predicted SHOOT time prints SHOOT!, and the
-judged result (or why there is none) prints in plain words.
+judged result (or why there is none) prints in plain words. The cue is also told
+each throw sent to the hand (cue.thrown: not printed; the OLED shows it).
 
 Audio events are the tuples from audio/cadence.py, timed with time.monotonic():
     ("beat", t, n, predicted_shoot), ("shoot", t, detected_at), ("reject", t, reason)
@@ -391,6 +392,8 @@ class Game:
         r = self.round
         now = self.clock.now()
         self.hand.throw(r.move)
+        if self.cue is not None:
+            self.cue.thrown(r.move)
         r.throw_sent = now
         r.est_finish = now + self.hand.estimated_move_time_s(r.move)
         self.throw_at = None

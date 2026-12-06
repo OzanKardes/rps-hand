@@ -25,7 +25,8 @@ Files:
   driver's name, left on. `python tools/oled_test.py --driver ssd1306` (or
   `sh1106`; `--address 0x3D`, `--bus`). The picture 2 px to the left with noise
   down the right edge means an SH1106; nothing at all with `sh1106`, most likely
-  an SSD1306. Use the same choice for `main.py --oled`
+  an SSD1306. Use the same choice for `main.py --oled`. `--face` shows the
+  game's waiting face instead, grinning and squinting for 5 s
 - `vision_replay.py` – runs recorded clips through the camera model without a
   camera: the same features and `pi/vision/model_hog_lr.npz` as `RealVision`.
   Every 20 ms from SHOOT −0.5 s to +0.9 s it prints the predicted label, its

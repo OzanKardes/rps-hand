@@ -12,8 +12,9 @@ Subfolders:
   calibration, shape, confidence and hold time (in the game with `main.py --glove`)
 - `display/` – the robot's 128x64 I2C OLED (`main.py --oled`): `oled.py`, a
   small SSD1306/SH1106 driver on smbus2 and Pillow that sends only the pages that
-  changed, from its own thread; `screen.py`, the game on it (the cue's events,
-  the result and the score). Wiring: VCC 3.3 V, GND, SDA pin 3, SCL pin 5, the
+  changed, from its own thread; `screen.py`, the game on it (an evil grin while
+  waiting, the count, the hand's throw, and a line of banter with the score after
+  each round: the lines are the `BANTER` lists at its top). Wiring: VCC 3.3 V, GND, SDA pin 3, SCL pin 5, the
   same bus as the PCA9685; `i2cdetect -y 1` should list 3c and 40. A full screen
   is ~1 KB, ~100 ms at the Pi's default 100 kHz: `dtparam=i2c_arm_baudrate=400000`
   in `/boot/firmware/config.txt` makes it four times faster (the PCA9685 is fine

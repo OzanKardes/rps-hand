@@ -30,7 +30,9 @@ Files:
   before each beat 1. It also keeps the current word and the last result for
   the camera window (`--show`), even with `--cue off`. `combine()` gives the
   game one cue made of several, each getting every event: the cue line and the
-  robot's OLED (`--oled`, `pi/display/screen.py`)
+  robot's OLED (`--oled`, `pi/display/screen.py`). The game also tells the cue
+  each throw it sends the hand (`thrown`, again after a revision): the cue line
+  only notes it, the OLED shows it
 - `play_test.py` – `main.py --play-test`: after each round, ask what the player
   really threw and score the camera (below)
 - `metronome.py` – `main.py --beats metronome`: the hand counts the rounds

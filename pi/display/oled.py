@@ -80,6 +80,7 @@ SH1106_INIT = [
 ]
 DRIVERS = {"ssd1306": (SSD1306_INIT, 0), "sh1106": (SH1106_INIT, 2)}  # init, first column
 ROTATE_270 = getattr(Image, "Transpose", Image).ROTATE_270  # Pillow >= 9.1, and older
+NO_DITHER = getattr(Image, "Dither", Image).NONE
 
 
 def pages(image):
@@ -87,7 +88,8 @@ def pages(image):
     the top pixel of the 8."""
     if image.size != (WIDTH, HEIGHT):
         raise ValueError(f"the OLED is {WIDTH}x{HEIGHT}, not {image.size[0]}x{image.size[1]}")
-    image = image.convert("1")
+    if image.mode != "1":
+        image = image.convert("1", dither=NO_DITHER)  # a plain threshold, no dots
     # Turned a quarter clockwise, each 8-pixel column of a strip is a row of 8 bits,
     # with the top pixel last: exactly one byte per column, bit 0 at the top.
     return [image.crop((0, 8 * p, WIDTH, 8 * p + 8)).transpose(ROTATE_270).tobytes()
