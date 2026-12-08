@@ -253,7 +253,10 @@ class Game:
             self.cue.ready(beat_1)
 
     def _on_reject(self, _t, reason):
-        self.log.say("AUDIO", f"not SHOOT: {reason}")
+        if self.beat_source == "AUDIO":
+            self.log.say("AUDIO", f"not SHOOT: {reason}")
+        else:  # the IMU (--count-start lift): a dip before the arm was lifted
+            self.log.say(self.beat_source, f"dip ignored: {reason}")
         r = self.round
         if self.state in (ARMED, THROWING) and r.vowel is not None and r.confirmed is None:
             self._abort("wrong_word", "the 4th word was not 'shoot'")

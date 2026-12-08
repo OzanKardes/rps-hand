@@ -109,6 +109,12 @@ def parse_args():
                     help="show ROCK, PAPER and SCISSORS big, with a beep, on each beat the game "
                          "counts, SHOOT! at the predicted SHOOT time, and the result after each "
                          "round (control/cue.py). Default: on with --beats metronome, else off")
+    ap.add_argument("--count-start", choices=["lift", "immediate"], default="lift",
+                    help="--beats imu with --start fist/duel: after the fist, beat 1 is the "
+                         "first pump after the arm is lifted (lift: a small dip before the "
+                         "lift is ignored; with no lift within listen_timeout_ms, the first "
+                         "dip, as immediate), or the first dip at all (immediate, the old "
+                         "way). Default: lift")
     ap.add_argument("--first-to", type=int, default=0, metavar="N",
                     help="play matches: the first to win N rounds (draws and rounds without "
                          "a result don't count) wins the match. The hand won: YOU LOSE on the "
@@ -312,14 +318,15 @@ def make_imu(args):
     return imu
 
 
-def make_beats(args, imu, clock, say):
+def make_beats(args, imu, clock, say, config=CONFIG):
     """The beat source: the metronome, the IMU's arm pumps, or the audio chant."""
     if args.beats == "metronome":
         from control.metronome import Metronome
         return Metronome(args.bpm, args.round_gap_s, clock)
     if args.beats in ("imu", "imu-fake"):
         from glove.imu_beats import ImuBeats
-        return ImuBeats(imu, say)
+        return ImuBeats(imu, say, count_start=args.count_start,
+                        lift_timeout_s=config.listen_timeout_ms / 1000)
     if args.audio == ["live"]:
         from audio.sources import LiveAudio
         return LiveAudio(say)
@@ -401,7 +408,7 @@ def play(args, config, clock, log, csv_path, stamp, screen):
                 "NO HAND", args, screen, log)
     vision = make_vision(args, config, clock, lambda message: log.say("VISION", message))
     beat_source = {"audio": "AUDIO", "metronome": "METRO"}.get(args.beats, "IMU")
-    beats = make_beats(args, imu, clock, lambda message: log.say(beat_source, message))
+    beats = make_beats(args, imu, clock, lambda message: log.say(beat_source, message), config)
     policy = make_policy(config, random.Random(config.seed))
     cue = None  # the window shows the cue even when it isn't printed (--cue off)
     if args.cue == "on" or args.show or args.stream:

@@ -271,6 +271,19 @@ predicts SHOOT at t3 + (t3 − t1) / 2. Nothing waits for a 4th dip, because
 many people twist the wrist on SHOOT instead. All thresholds are named at the
 top of the file.
 
+**Lift first** (`main.py --count-start lift`, the default, with `--start fist` or
+`duel`). People lift the arm after the fist and only then pump down, but a small
+dip before the lift (a wobble as the fist closes) used to count as beat 1. Now,
+after `ImuBeats.restart()` (the fist), the counter is DISARMED: a dip is a
+`("reject", t, "before lift")` event (the game logs `dip ignored`) until the arm
+has been lifted: s below `LIFT_G` (−0.15 g) for `LIFT_MIN_S` (10 ms, 3 samples),
+the top of the upward swing. The first dip after that is beat 1; beats 2 and 3 are
+as before. With no lift within `listen_timeout_ms` (2 s) of the fist, it counts
+every dip, as before. From the pump logs: before 55 of 56 real first pumps, s was
+below −0.15 g for 5–51 samples in a row (median 26); before each of the 24 stray
+dips that started no round, for at most 1 (`pump.py` has the numbers).
+`--count-start immediate`: the first dip at all, the old way.
+
     python tools/pump_eval.py data/imu/imu_pump_normal.csv data/imu/imu_pump_fast.csv \
         data/imu/imu_pump_slow.csv data/imu/imu_pump_p02.csv [--plot]
 
