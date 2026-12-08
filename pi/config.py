@@ -119,6 +119,7 @@ class Config:
     fake_pump_s: float = 0.25       # FakeHand: one pump stroke
     fake_shoot_s: float = 0.30      # FakeHand: the elbow's shoot stroke
     fake_beckon_s: float = 1.8      # FakeHand: beckon() back to READY
+    fake_dismiss_s: float = 1.9     # FakeHand: dismiss() back to READY (as RealHand's)
     fake_pose_s: float = 0.30       # FakeHand: start / ready_pose / reset / safe_stop
     fake_fps: float = 120           # FakeVision: frames per second
     fake_latency_ms: float = 15     # FakeVision: frame captured -> prediction ready

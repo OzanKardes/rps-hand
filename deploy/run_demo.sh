@@ -10,6 +10,7 @@ FLAGS=(
     --glove live --glove-pid p01    # whose glove calibration (data/glove_calib/p01.json)
     --beats imu                     # the beat from the glove's arm pumps
     --start duel                    # beckon the hand, palm up, to start
+    --first-to 5                    # matches: the first to win 5 rounds (draws don't count)
     --hand real
     --oled ssd1306
     --quiet                         # the journal gets the results, waits and errors only

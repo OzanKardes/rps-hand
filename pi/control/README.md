@@ -77,7 +77,20 @@ for 0.3 s; `--start fist` begins here) → `COUNTING`, IDLE's part: the beat
 source starts counting again (`ImuBeats.restart()`, `Metronome.restart()`), so
 the first pump after the fist is beat 1. Until then every beat-source event is
 ignored, and so is any stamped before the fist. Rounds and aborts end in
-`WAIT_FIST`. The hand pumps on each detected pump, down for half the measured
+`WAIT_FIST`.
+
+**Matches (`--first-to N`).** Each round the hand or the human wins is a point;
+draws and rounds without a result aren't. When RESULT ends on the round that
+gives one side N points, the game goes to `MATCH_OVER` instead of home: the
+hand won: `hand.dismiss()`, for its `estimated_dismiss_time_s()` + 2 s; the human
+won: 3 s, no gesture. The cue is told (`cue.match_over`: the OLED shows YOU
+LOSE, or YOU WIN then ...REMATCH, with the final score), one `MATCH` line is
+logged (shown even with `--quiet`), and that round's row gets `match_score`
+(the hand's points first, e.g. `5-3`) and `match_winner` (`hand` or `human`).
+Beat-source events are ignored in `MATCH_OVER`; then the score is 0-0 and the
+game goes back to where it started: `WAIT_CHALLENGE` (a new beckon, the
+challenge reset), `WAIT_FIST` or `IDLE`. `--first-to 0` (the default): no
+matches. The hand pumps on each detected pump, down for half the measured
 gap (beat 1: the last tempo, or `PUMP_DOWN_S`). `pred` is the SHOOT time predicted at beat 3: the
 start of the vowel of "shoot" (its "sh" starts ~150 ms earlier). On the laptop
 clips SHOOT is confirmed 0–70 ms after `pred`, and beat 3 arrives ~0.5 s before it.
@@ -199,6 +212,7 @@ the same as in the recording); differences are in ms.
 | `finish_after_sh_ms`, `finish_after_vowel_ms`, `finish_after_predicted_ms` | **how late the hand lands compared with the human** |
 | `human_throw` | what the camera saw 300 ms after the hand finished (the win/lose check, not ground truth) |
 | `human_tempo_ms`, `pump_lag_ms` | the human's tempo (ms between their pumps this count), and how long after each detected pump the hand's down-stroke began, on average |
+| `match_score`, `match_winner` | `--first-to`: on the round that ends a match, its score (the hand's points first, e.g. `5-3`) and who won it (`hand` or `human`); blank on every other round |
 | `glove_first_read_ms`, `decision_ms`, `elbow_start_ms`, `elbow_land_ms`, `fingers_start_ms`, `fingers_land_ms` | the chain, in ms from the predicted SHOOT: the first glove reading that shows the throw by itself (the same test as the camera's "readable"; empty without a glove), the decision, the elbow's shoot stroke sent and landed, the fingers sent and landed. Each round's summary prints it as one `timing  vs SHOOT:` line, to see where a pause comes from |
 
 ## Play test (`--play-test`)
@@ -274,6 +288,7 @@ The wrist moves in the same command as the fingers (`WRIST_POSES` in
 | `shoot()` | `estimated_shoot_time_s()` before the predicted SHOOT, decided or not | the elbow's full stroke, `PUMP_TOP` to the shoot end; the fingers and wrist stay | at once |
 | `throw(g)` | when the game has decided: at once, or so the fingers finish with the elbow | the fingers and wrist form `g` (`"rock"`, `"paper"` or `"scissors"`) together, in one update; the elbow stays; `ValueError` for anything else | at once |
 | `beckon()` | `--start duel`, once the human has beckoned | palm up (the wrist's `palm_up_us` in `calibration.json`), elbow at `PUMP_TOP`, thumb, index and middle out, ring and pinky curled; then index and middle curl to `BECKON_CURL` (0.7) and open 3 times, `BECKON_STEP_S` (0.3 s) each way, while the others stay put; then READY. `estimated_beckon_time_s()` says how long | at once |
+| `dismiss()` | `--first-to`, when the hand wins the match | READY (as before a round); after `DISMISS_WRIST_S` (0.4 s) the wrist alone to its paper position (`WRIST_OPEN`), the fingers still closed; then the fingers open, close, open, `DISMISS_STEP_S` (0.3 s) each, the wrist staying; then READY. Made only of existing poses; a newer command cancels the rest. `estimated_dismiss_time_s()` says how long (1.9 s) | at once |
 | `reset()` | end of round, only if `idle_pose = "rest"` | stop what's in progress, go to REST | at once |
 | `safe_stop()` | on exit, Ctrl+C or any error | go to REST, wait until still, then stop the PWM (or hold) | only once the hand is still |
 | `estimated_move_time_s(g)` | at every throw, to plan the timing | seconds from `throw(g)` until the fingers and wrist have formed `g`, from the fist (`RealHand`: `MOVE_TIME_S`) | a float, no hardware access |

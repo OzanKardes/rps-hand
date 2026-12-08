@@ -249,8 +249,8 @@ class TheDeployFiles(unittest.TestCase):
     def test_the_demo_today(self):
         self.assertEqual(demo_flags(), [
             "--vision", "off", "--glove", "live", "--glove-pid", "p01", "--beats", "imu",
-            "--start", "duel", "--hand", "real", "--oled", "ssd1306", "--quiet",
-            "--wait-for-hardware"])
+            "--start", "duel", "--first-to", "5", "--hand", "real", "--oled", "ssd1306",
+            "--quiet", "--wait-for-hardware"])
 
     def test_the_service(self):
         unit = configparser.ConfigParser(interpolation=None)

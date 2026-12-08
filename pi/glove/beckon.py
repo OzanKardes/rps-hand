@@ -88,7 +88,12 @@ class Challenge:
 
     def __init__(self, imu, glove, palm_up):
         self.imu, self.glove = imu, glove
+        self.palm_up = palm_up
         self.palm, self.beckon = PalmUp(palm_up), Beckon()
+
+    def reset(self):
+        """Forget any beckon in progress (a new match: the human beckons again)."""
+        self.palm, self.beckon = PalmUp(self.palm_up), Beckon()
 
     def update(self, now):
         """True once, at the moment the beckon is complete."""

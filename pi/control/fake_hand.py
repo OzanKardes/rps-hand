@@ -61,6 +61,9 @@ class FakeHand(Hand):
     def beckon(self):
         self._move("beckon", "READY", self.cfg.fake_beckon_s)
 
+    def dismiss(self):
+        self._move("dismiss", "READY", self.cfg.fake_dismiss_s)
+
     def reset(self):
         self._move("reset", "REST", self.cfg.fake_pose_s)
 
@@ -91,3 +94,6 @@ class FakeHand(Hand):
 
     def estimated_beckon_time_s(self):
         return float(self.cfg.fake_beckon_s)
+
+    def estimated_dismiss_time_s(self):
+        return float(self.cfg.fake_dismiss_s)

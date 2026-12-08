@@ -31,6 +31,21 @@ With main.py --start duel or fist, the round starts from the glove instead:
 Until COUNTING every beat-source event is ignored, and so is any stamped before
 the fist. With --start now (the default) it is as before: IDLE.
 
+With main.py --first-to N, a match: each round the hand or the human wins is a
+point (draws and rounds without a result aren't). When the RESULT of the round
+that gives one side N points is over:
+
+    RESULT -> MATCH_OVER -> WAIT_CHALLENGE (duel), WAIT_FIST (fist) or IDLE (now)
+
+    MATCH_OVER  the hand won: hand.dismiss(), and MATCH_OVER lasts its
+                estimated_dismiss_time_s() + MATCH_END_EXTRA_S; the human won:
+                MATCH_END_HUMAN_S, no gesture. The cue (the OLED) is told
+                (cue.match_over), the log prints one MATCH line, and the deciding
+                round's CSV row gets match_score and match_winner. Beat-source
+                events are ignored, then the score goes back to 0-0 and the game
+                to where it started.
+With N = 0 (the default) there is no match: the rounds go on, as always.
+
 An abort - no SHOOT in time, a wrong 4th word, or the chant starting again - goes
 from ARMED or THROWING straight back to IDLE (WAIT_FIST). Every transition and every
 fallback is logged.
@@ -68,6 +83,9 @@ from fusion import fused_reading
 IDLE, LISTENING, ARMED, THROWING, RESULT = "IDLE", "LISTENING", "ARMED", "THROWING", "RESULT"
 WAIT_CHALLENGE, ACCEPT, WAIT_FIST, COUNTING = "WAIT_CHALLENGE", "ACCEPT", "WAIT_FIST", "COUNTING"
 BEFORE_THE_COUNT = (WAIT_CHALLENGE, ACCEPT, WAIT_FIST)
+MATCH_OVER = "MATCH_OVER"   # --first-to: the match is decided (beats ignored)
+MATCH_END_EXTRA_S = 2.0     # the hand won: MATCH_OVER is its dismiss() and this long
+MATCH_END_HUMAN_S = 3.0     # the human won: MATCH_OVER this long (no gesture)
 FIST_HOLD_S = 0.3  # --start fist/duel: the glove reads rock this long to start the count
 STATUS = {WAIT_CHALLENGE: "Challenge me", ACCEPT: "Challenge accepted",
           WAIT_FIST: "Make a fist"}  # on the cue line and the camera window
@@ -89,11 +107,12 @@ class Game:
     start: "now" (IDLE, as always), "fist" (WAIT_FIST) or "duel" (WAIT_CHALLENGE);
     fist and duel need the glove, duel also challenge (glove/beckon.Challenge).
     restart_beats: called at the fist so the beat source counts from beat 1 again
-    (ImuBeats.restart, Metronome.restart), or None."""
+    (ImuBeats.restart, Metronome.restart), or None.
+    first_to: main.py --first-to: a match to this many rounds won (0: no match)."""
 
     def __init__(self, hand, vision, policy, log, config=CONFIG, clock=None, glove=None,
                  beat_source="AUDIO", judge="camera", cue=None, beat_s=None, start="now",
-                 challenge=None, restart_beats=None):
+                 challenge=None, restart_beats=None, first_to=0):
         if judge != "camera" and glove is None:
             raise ValueError(f"judge {judge!r} needs a glove")
         if start not in ("now", "fist", "duel"):
@@ -122,6 +141,10 @@ class Game:
         self.cfg = config
         self.clock = clock or Clock()
         self.state = {"now": IDLE, "fist": WAIT_FIST, "duel": WAIT_CHALLENGE}[start]
+        self.start_state = self.state  # --first-to: where each new match starts
+        self.first_to = first_to
+        self.match = {"win": 0, "lose": 0}  # the hand's points and the human's
+        self.match_until = None    # MATCH_OVER: when the next match begins
         self.round = None          # the Round in play, from beat 3 until it is logged
         self.rounds_played = 0
         self.last_beat = None      # when the last beat arrived (for the LISTENING timeout)
@@ -143,8 +166,9 @@ class Game:
     # ------------------------------------------------------------ audio events
     def handle(self, event):
         """One audio event from audio/sources.py."""
-        if self.state in BEFORE_THE_COUNT or event[1] < self.count_from:
-            return  # --start fist/duel: nothing counts until the fist
+        if self.state in BEFORE_THE_COUNT or self.state == MATCH_OVER \
+                or event[1] < self.count_from:
+            return  # --start fist/duel: nothing counts until the fist (nor after a match)
         kind = event[0]
         if kind == "beat":
             self._on_beat(*event[1:])
@@ -244,6 +268,8 @@ class Game:
             self._to_home("the hand has accepted")
         elif self.state == WAIT_FIST:
             self._watch_fist(now)
+        elif self.state == MATCH_OVER and now >= self.match_until:
+            self._new_match()
         if self.state == LISTENING and now - self.last_beat > self.cfg.listen_timeout_ms / 1000:
             self._to_home("the chant stopped before beat 3")
         r = self.round
@@ -262,9 +288,15 @@ class Game:
             self._abort("no_shoot", f"no SHOOT within {self.cfg.shoot_timeout_ms:.0f} ms "
                                     "of the predicted time")
         elif self.state == RESULT and now >= self.result_until:
-            self._to_home("round over")
+            winner = self._count_point(r)  # --first-to: who won the match, if it is over
+            if winner is None:
+                self._to_home("round over")
+            else:
+                self._to(MATCH_OVER, f"the {winner} won the match")
             self._go_idle_pose()
             self._close_round(r.result or "unclear")
+            if winner is not None:
+                self._match_over(winner)
 
     def _poll_vision(self, now):
         """Read the camera (and the glove) every poll_ms until the result is judged."""
@@ -337,6 +369,44 @@ class Game:
                 self.restart_beats()  # the next pump is beat 1 (the metronome: READY now)
             self._to(COUNTING, f"fist held {FIST_HOLD_S:g} s: counting")
             self._show_status()
+
+    def _count_point(self, r):
+        """--first-to: the round's point, if the hand or the human won it (draws and
+        rounds without a result don't count). Returns "hand" or "human" once one of
+        them has first_to points, and notes the match on the round's row."""
+        if not self.first_to or r.result not in self.match:
+            return None
+        self.match[r.result] += 1
+        if max(self.match.values()) < self.first_to:
+            return None
+        winner = "hand" if self.match["win"] >= self.first_to else "human"
+        r.match_score, r.match_winner = f"{self.match['win']}-{self.match['lose']}", winner
+        return winner
+
+    def _match_over(self, winner):
+        """The hand won: it dismisses the human (dismiss()), and the match is over once
+        that is done and MATCH_END_EXTRA_S more. The human won: MATCH_END_HUMAN_S."""
+        hand, human = self.match["win"], self.match["lose"]
+        if winner == "hand":
+            self.hand.dismiss()
+            hold = self.hand.estimated_dismiss_time_s() + MATCH_END_EXTRA_S
+        else:
+            hold = MATCH_END_HUMAN_S
+        self.match_until = self.clock.now() + hold
+        self.log.say("MATCH", f"the {winner} wins the match {hand}-{human} (hand-human, "
+                              f"first to {self.first_to})")
+        if self.cue is not None:
+            self.cue.match_over(winner, hand, human, hold)
+
+    def _new_match(self):
+        """After MATCH_OVER: 0-0, and back to where the game started (CHALLENGE ME with
+        --start duel, MAKE A FIST with fist, IDLE with now)."""
+        self.match = {"win": 0, "lose": 0}
+        self.count_from = self.clock.now()  # nothing stamped during MATCH_OVER counts
+        if self.challenge is not None and hasattr(self.challenge, "reset"):
+            self.challenge.reset()  # a new beckon, from scratch
+        self._to(self.start_state, "a new match")
+        self._show_status()
 
     def _to_home(self, why):
         """Back to IDLE, or with --start fist/duel to WAIT_FIST: a fist starts the next."""

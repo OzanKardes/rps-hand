@@ -45,6 +45,7 @@ class Cue:
         self.result_line = None             # the last round's result line
         self.status_text = None             # --start fist/duel: "Make a fist", ... or None
         self.hand_move = None               # the throw the hand was last sent
+        self.match_result = None            # --first-to: (winner, hand, human), the last
 
     def current(self):
         """The big word while it is current: from its cue until the next cue line (the
@@ -75,6 +76,11 @@ class Cue:
     def thrown(self, move):
         """The hand was sent its throw (again, after a revision). Not printed."""
         self.hand_move = move
+
+    def match_over(self, winner, hand, human, hold_s):
+        """--first-to: the match is over ("hand" or "human" won it, hand-human), and
+        the next one starts in hold_s. Not printed: the log's MATCH line says it."""
+        self.match_result = (winner, hand, human)
 
     def result(self, human, hand, result):
         """human: the throw the judge saw (None if it couldn't tell); hand: the move
@@ -129,6 +135,9 @@ class Cues:
 
     def thrown(self, move):
         self._each("thrown", move)
+
+    def match_over(self, winner, hand, human, hold_s):
+        self._each("match_over", winner, hand, human, hold_s)
 
     def result(self, human, hand, result):
         self._each("result", human, hand, result)

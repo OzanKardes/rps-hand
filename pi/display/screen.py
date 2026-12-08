@@ -15,6 +15,9 @@ DejaVu Sans Bold, and fake_game.py's fit(), say() and face().
   - the result: a line of banter (WIN, DRAW, LOSE below: edit away), never the same
     twice in a row, held for the result time, with the score small underneath. It
     waits until the hand's throw has shown for GESTURE_S.
+  - the end of a match (main.py --first-to): the hand won: YOU LOSE with the final
+    score, while the hand dismisses the human and 2 s more; the human won: YOU WIN,
+    then ...REMATCH with the final score, 3 s in all. Then the score is 0-0 again.
 
 GameScreen takes the same events as the cue line (control/cue.py): main.py hands
 the game both (control.cue.combine), so the game itself doesn't change. An event
@@ -150,6 +153,19 @@ class GameScreen:
     def cancelled(self, why):
         with self._lock:
             self._result(NO_RESULT, wait_for_gesture=False)
+        self._wake.set()
+
+    def match_over(self, winner, hand, human, hold_s):
+        """--first-to: the match is over, hand-human; the next one starts in hold_s."""
+        now = self.clock.now()
+        final = f"HAND {hand}  YOU {human}"
+        with self._lock:
+            self.score = {"win": 0, "draw": 0, "lose": 0}  # the next match: 0-0
+            if winner == "hand":
+                self._add(now, now + hold_s, say_screen("YOU LOSE", small=final))
+            else:
+                self._add(now, now + hold_s / 2, say_screen("YOU WIN"))
+                self._add(now + hold_s / 2, now + hold_s, say_screen("...REMATCH", small=final))
         self._wake.set()
 
     def notice(self, text):

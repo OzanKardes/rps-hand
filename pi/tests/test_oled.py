@@ -41,7 +41,7 @@ TOOLS = Path(__file__).resolve().parents[2] / "tools"
 # The game's timing tests, run again with the OLED on (test_duel reads game.cue.current(),
 # which only the cue line has: the camera window's, not the OLED's)
 TIMING_TESTS = ("tests.test_state_machine", "tests.test_early_rock", "tests.test_metronome",
-                "tests.test_cue")
+                "tests.test_cue", "tests.test_match")
 COMMAND, DATA = 0x00, 0x40
 
 

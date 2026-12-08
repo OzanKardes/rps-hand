@@ -38,6 +38,8 @@ class Round:
     result: str = ""                    # win / draw / lose / unclear, against human_throw
     outcome: str = ""                   # the result, or why the round ended without one
     note: str = ""
+    match_score: str = ""               # --first-to, the round that ends a match: "5-3"
+    match_winner: str = ""              # (the hand's points first), and "hand" or "human"
 
     @property
     def final_decision(self):
@@ -50,7 +52,7 @@ class Round:
         return self.final_decision.move if self.final_decision else ""
 
 
-LOUD = ("ERROR", "WAIT", "STOP", "OLED")  # main.py --quiet still prints these (the OLED
+LOUD = ("ERROR", "WAIT", "STOP", "OLED", "MATCH")  # main.py --quiet still prints these (the OLED
                                           # only speaks when it isn't there)
 
 FIELDS = [
@@ -68,6 +70,8 @@ FIELDS = [
     "fingers_start_ms", "fingers_land_ms",
     # the pumps: the human's tempo, and how far behind each one the hand's began
     "human_tempo_ms", "pump_lag_ms",
+    # --first-to: on the round that ends a match, its score (hand-human) and winner
+    "match_score", "match_winner",
 ]
 
 
@@ -97,8 +101,8 @@ class RoundLog:
 
     def say(self, tag, message):
         """Print one event line, stamped with the current time (when quiet, only the
-        LOUD ones: errors, waits for missing hardware, why the game stopped, and a
-        missing OLED)."""
+        LOUD ones: errors, waits for missing hardware, why the game stopped, a
+        missing OLED, and the end of a match)."""
         if self.quiet and tag not in LOUD:
             return
         self.out(f"[{self.clock.now() - self.t0:8.3f}s] {tag:<7}{message}")
@@ -150,6 +154,7 @@ class RoundLog:
             "human_throw": r.human_throw, "note": r.note,
             **{f"{name}_ms": _ms(t, r.pred) for name, t in self.chain(r)},
             "human_tempo_ms": _ms(r.human_tempo, 0), "pump_lag_ms": _ms(r.pump_lag, 0),
+            "match_score": r.match_score, "match_winner": r.match_winner,
         }
 
     @staticmethod

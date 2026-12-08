@@ -126,7 +126,7 @@ def chant(start=1.0, gap=0.5, fourth="shoot"):
 
 def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AUDIO",
               judge="camera", cue=False, quiet=False, beat_s=None, start="now",
-              challenge_from=None, restart_beats=None, **config_changes):
+              challenge_from=None, restart_beats=None, first_to=0, **config_changes):
     """A Game with FakeHand, scripted FakeVision and ScriptedAudio on one SimClock.
 
     script: FakeVision rows (time_s, label, confidence); glove_rows: ScriptedGlove
@@ -134,7 +134,8 @@ def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AU
     beat_source: the beats' log label ("IMU" for --beats imu); judge: who judges the
     result (main.py --judge, after "auto" is resolved); cue, quiet: main.py --cue on
     and --quiet; beat_s: a known beat interval (the metronome's); start, restart_beats:
-    main.py --start and the beat source's restart; challenge_from(clock, glove): makes
+    main.py --start and the beat source's restart; first_to: main.py --first-to;
+    challenge_from(clock, glove): makes
     the --start duel challenge; config_changes: Config fields. Every printed line goes to .lines;
     each cue line also goes to .cues as (time printed, line).
     """
@@ -156,7 +157,7 @@ def make_game(script, audio_items, vision=None, glove_rows=None, beat_source="AU
                 glove=glove, beat_source=beat_source, judge=judge,
                 cue=Cue(out=show, clock=clock) if cue else None, beat_s=beat_s, start=start,
                 challenge=challenge_from(clock, glove) if challenge_from else None,
-                restart_beats=restart_beats)
+                restart_beats=restart_beats, first_to=first_to)
     audio = ScriptedAudio(clock, audio_items)
     return SimpleNamespace(game=game, hand=hand, vision=vision, glove=glove, log=log, clock=clock,
                            audio=audio, lines=lines, cues=cues, config=config)

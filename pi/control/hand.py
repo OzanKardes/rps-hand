@@ -67,6 +67,13 @@ class Hand(ABC):
         Returns at once; it takes estimated_beckon_time_s()."""
 
     @abstractmethod
+    def dismiss(self):
+        """The hand has won the match (main.py --first-to): READY, then the wrist to its
+        paper position with the fingers still closed, then the fingers open, close and
+        open, then READY. Returns at once; it takes estimated_dismiss_time_s(), and a
+        newer command cancels the rest."""
+
+    @abstractmethod
     def reset(self):
         """Stop whatever is in progress and go to REST. Returns at once."""
 
@@ -88,6 +95,10 @@ class Hand(ABC):
     @abstractmethod
     def estimated_beckon_time_s(self):
         """Seconds from beckon() until the hand is back at READY. Pure: no hardware."""
+
+    @abstractmethod
+    def estimated_dismiss_time_s(self):
+        """Seconds from dismiss() until the hand is back at READY. Pure: no hardware."""
 
     @abstractmethod
     def estimated_shoot_time_s(self):

@@ -5,7 +5,8 @@ Start the game on boot, on the Pi, with no laptop: user `rpszero`, the repo at
 
 - `run_demo.sh` – runs `pi/main.py` with the demo's flags, all in one list at
   its top: `--vision off --glove live --glove-pid p01 --beats imu --start duel
-  --hand real --oled ssd1306 --quiet --wait-for-hardware`. Edit them there.
+  --first-to 5 --hand real --oled ssd1306 --quiet --wait-for-hardware`. Edit
+  them there.
 - `rps-zero.service` – the systemd service that runs `run_demo.sh` as
   `rpszero` once the base system is up (no network needed), restarts it 3 s
   after a crash, and sends its output to the journal.

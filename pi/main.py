@@ -109,6 +109,12 @@ def parse_args():
                     help="show ROCK, PAPER and SCISSORS big, with a beep, on each beat the game "
                          "counts, SHOOT! at the predicted SHOOT time, and the result after each "
                          "round (control/cue.py). Default: on with --beats metronome, else off")
+    ap.add_argument("--first-to", type=int, default=0, metavar="N",
+                    help="play matches: the first to win N rounds (draws and rounds without "
+                         "a result don't count) wins the match. The hand won: YOU LOSE on the "
+                         "OLED and the hand's dismiss(); the human won: YOU WIN, ...REMATCH. "
+                         "Then 0-0, from the start again (CHALLENGE ME with --start duel). "
+                         "Default: 0, no matches: the rounds go on")
     ap.add_argument("--start", choices=["duel", "fist", "now"], default="now",
                     help="how a round starts. duel: the human beckons the hand, palm up "
                          "(glove/beckon.py), the hand beckons back, then a fist held 0.3 s "
@@ -158,6 +164,9 @@ def parse_args():
     args.audio = args.audio or ["live"]
     if (args.bpm is not None or args.round_gap_s is not None) and args.beats != "metronome":
         ap.error("--bpm and --round-gap-s are only used with --beats metronome")
+    if args.first_to < 0:
+        ap.error("--first-to: N is how many rounds win a match (0: no matches), not "
+                 f"{args.first_to}")
     args.bpm = 120.0 if args.bpm is None else args.bpm
     args.round_gap_s = 3.0 if args.round_gap_s is None else args.round_gap_s
     if args.bpm <= 0:
@@ -412,7 +421,8 @@ def play(args, config, clock, log, csv_path, stamp, screen):
                 judge=args.judge, cue=combine(cue, screen), beat_s=beat_interval_s(args),
                 start=args.start,
                 challenge=challenge,
-                restart_beats=getattr(beats, "restart", None) if args.start != "now" else None)
+                restart_beats=getattr(beats, "restart", None) if args.start != "now" else None,
+                first_to=args.first_to)
 
     # Count time from here: vision and the beats start right after this (inside run()),
     # so with --audio file the printed times match the times in the recording.
@@ -425,7 +435,8 @@ def play(args, config, clock, log, csv_path, stamp, screen):
     oled_name = args.oled if screen or args.oled == "off" else f"{args.oled} (not found)"
     log.say("START", f"start {args.start}, vision {vision_name}, hand {args.hand}, "
                      f"beats {beats_name}, glove {glove_name}, judge {args.judge}, "
-                     f"cue {args.cue}, oled {oled_name}, policy {config.policy}")
+                     f"cue {args.cue}, oled {oled_name}, policy {config.policy}, "
+                     + (f"first to {args.first_to}" if args.first_to else "no matches"))
     log.say("START", f"timing log: {csv_path}")
     window = None
     if args.show or args.stream:
