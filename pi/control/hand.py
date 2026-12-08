@@ -69,9 +69,9 @@ class Hand(ABC):
     @abstractmethod
     def dismiss(self):
         """The hand has won the match (main.py --first-to): READY, then the wrist to its
-        paper position with the fingers still closed, then the fingers open, close and
-        open, then READY. Returns at once; it takes estimated_dismiss_time_s(), and a
-        newer command cancels the rest."""
+        paper position with the fingers still closed, then the fingers open and close
+        four times, ending open, then READY. Returns at once; it takes
+        estimated_dismiss_time_s(), and a newer command cancels the rest."""
 
     @abstractmethod
     def reset(self):

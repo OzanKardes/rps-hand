@@ -22,7 +22,7 @@ from clock import SimClock
 from config import CONFIG, Config
 from control.cue import Cue, Cues
 from control.fake_hand import FakeHand
-from control.real_hand import DISMISS_STEP_S, DISMISS_WRIST_S, READY, RealHand
+from control.real_hand import DISMISS_STEP_S, DISMISS_TIMES, DISMISS_WRIST_S, READY, RealHand
 from control.servo_hand import POSES, WRIST_OPEN
 from control.state_machine import (ACCEPT, IDLE, MATCH_END_EXTRA_S, MATCH_END_HUMAN_S,
                                    MATCH_OVER, RESULT, WAIT_CHALLENGE, WAIT_FIST)
@@ -34,7 +34,7 @@ try:
 except ImportError:  # no Pillow
     GameScreen = None
 
-SPACING = 7.0  # seconds from one round's start to the next: room for a match's end
+SPACING = 9.0  # seconds from one round's start to the next: room for a match's end
 LATER = {"win": "paper", "lose": "rock", "draw": "scissors"}  # what the judge then sees
 
 
@@ -119,7 +119,7 @@ class FirstTo(unittest.TestCase):
         self.assertEqual(g.game.state, IDLE)
 
     def test_beats_during_the_end_of_a_match_are_ignored(self):
-        during, _, _ = chant(start=5.0)  # the match ends ~3.6 s; the next starts ~7.5 s
+        during, _, _ = chant(start=5.0)  # the match ends ~3.6 s; the next starts ~9.3 s
         g = match_game(["win", "win"], first_to=1, extra=during)  # two matches
         play(g)
         start, end = entered(g, MATCH_OVER)[0], left(g, MATCH_OVER)[0]
@@ -196,14 +196,16 @@ class Dismiss(unittest.TestCase):
         before = len(servos.commands)
         hand.dismiss()
         self.assertEqual(servos.commands[before], ("move", READY))
-        self.assertEqual(servos.fire(), [DISMISS_WRIST_S + k * DISMISS_STEP_S
-                                         for k in range(5)])  # 0.4, 0.7 ... 1.6 s
+        delays = servos.fire()
+        self.assertEqual(len(delays), 11)  # the wrist, 9 finger steps, READY
+        for got, k in zip(delays, range(11)):  # 0.4, 0.7 ... 3.4 s
+            self.assertAlmostEqual(got, DISMISS_WRIST_S + k * DISMISS_STEP_S)
         steps = [targets for _, targets in servos.commands[before + 1:]]
-        self.assertEqual(steps, [{"wrist": WRIST_OPEN},  # the fingers stay closed
-                                 POSES["paper"], POSES["rock"], POSES["paper"],  # the wrist stays
-                                 READY])
-        self.assertEqual((DISMISS_WRIST_S, DISMISS_STEP_S), (0.4, 0.3))
-        self.assertAlmostEqual(hand.estimated_dismiss_time_s(), 1.9)
+        self.assertEqual(steps, [{"wrist": WRIST_OPEN}]  # the fingers stay closed
+                         + [POSES["paper"], POSES["rock"]] * 4 + [POSES["paper"]]  # ends open
+                         + [READY])  # (the wrist stays at its paper position until then)
+        self.assertEqual((DISMISS_WRIST_S, DISMISS_STEP_S, DISMISS_TIMES), (0.4, 0.3, 4))
+        self.assertAlmostEqual(hand.estimated_dismiss_time_s(), 3.7)
 
     def test_a_newer_command_cancels_the_rest(self):
         servos = Servos()
@@ -218,7 +220,7 @@ class Dismiss(unittest.TestCase):
         hand.start()
         hand.dismiss()
         self.assertEqual((hand.history[-1][1], hand.target), ("dismiss", "READY"))
-        self.assertEqual(hand.estimated_dismiss_time_s(), 1.9)
+        self.assertEqual(hand.estimated_dismiss_time_s(), 3.7)  # as RealHand's
 
 
 class Cue_(unittest.TestCase):

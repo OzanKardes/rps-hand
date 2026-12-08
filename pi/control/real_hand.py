@@ -17,8 +17,8 @@ control/README.md. In brief:
     thumb, index and middle out, ring and pinky curled; index and middle curl and
     open three times, then READY - timers a newer command cancels.
   - dismiss() is the hand's "you lose" (main.py --first-to): READY; the wrist to
-    its paper position, the fingers still closed; the fingers open, close, open;
-    READY - the same kind of timers, made only of existing poses.
+    its paper position, the fingers still closed; the fingers open and close four
+    times, ending open; READY - the same kind of timers, made only of existing poses.
   - safe_stop() never raises, and returns once the hand is at REST with the PWM cut.
 
 What to tune, and where:
@@ -52,7 +52,8 @@ BECKON_CURL = 0.7    # beckon(): index and middle close this far, then open...
 BECKON_TIMES = 3     # ...this many times...
 BECKON_STEP_S = 0.3  # ...this long each way (the wrist: calibration.json's palm_up_us)
 DISMISS_WRIST_S = 0.4  # dismiss(): READY, and this long later the wrist to WRIST_OPEN...
-DISMISS_STEP_S = 0.3   # ...then the fingers open, close, open, this long each, then READY
+DISMISS_TIMES = 4      # ...then the fingers open and close this many times, then open...
+DISMISS_STEP_S = 0.3   # ...this long each step, then READY
 SETTLE_S = 0.5       # start() / safe_stop(): no position feedback, so wait this long to be still
 STAGGER_MS = 0       # space out the servos of each command (spreads current spikes); 0 = off.
 #                      Above 0, a shoot stroke during a staggered throw cuts the throw short.
@@ -120,12 +121,15 @@ class RealHand(Hand):
 
     def dismiss(self):
         # READY (as before a round); the wrist to its paper position, the fingers still
-        # closed; the fingers open, close, open, the wrist staying; READY again
+        # closed; the fingers open and close DISMISS_TIMES times, ending open, the wrist
+        # staying; READY again
         self._move(READY, "dismiss: READY")
         self.servos.after(DISMISS_WRIST_S, {"wrist": WRIST_OPEN}, "dismiss: wrist")
-        for i, fingers in enumerate((POSES["paper"], POSES["rock"], POSES["paper"]), 1):
+        steps = [POSES["paper"], POSES["rock"]] * DISMISS_TIMES + [POSES["paper"]]
+        for i, fingers in enumerate(steps, 1):
             self.servos.after(DISMISS_WRIST_S + i * DISMISS_STEP_S, dict(fingers), "dismiss")
-        self.servos.after(DISMISS_WRIST_S + 4 * DISMISS_STEP_S, READY, "dismiss: back to READY")
+        self.servos.after(DISMISS_WRIST_S + (len(steps) + 1) * DISMISS_STEP_S, READY,
+                          "dismiss: back to READY")
 
     def reset(self):
         self._move(REST, "reset")
@@ -159,8 +163,9 @@ class RealHand(Hand):
         return float((2 * BECKON_TIMES + 2) * BECKON_STEP_S)
 
     def estimated_dismiss_time_s(self):
-        # the wrist, the three finger steps, READY sent, then READY's own move
-        return float(DISMISS_WRIST_S + 5 * DISMISS_STEP_S)
+        # the wrist, the finger steps (open and close DISMISS_TIMES times, then open),
+        # READY sent, then READY's own move
+        return float(DISMISS_WRIST_S + (2 * DISMISS_TIMES + 3) * DISMISS_STEP_S)
 
     def _move(self, targets, label):
         if not self.started:
