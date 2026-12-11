@@ -50,3 +50,5 @@ Thumbs.db
 *.h5
 *.wav
 !pi/vision/model_hog_lr.npz
+
+results/label_sheets/

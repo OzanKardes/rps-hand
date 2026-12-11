@@ -1,0 +1,6 @@
+state,amps
+idle,0.10
+fist hold,1.00
+pumping,1.10
+throw,1.10
+worst case,1.40
