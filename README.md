@@ -1,64 +1,89 @@
-# rps-hand
+# RPS-Zero (rps-hand)
 
-A robotic hand that plays rock-paper-scissors and always wins, by predicting the
-opponent's throw from early hand motion.
+A robotic hand that plays rock-paper-scissors and always wins. The opponent wears a
+sensor glove; the hand reads their throw as it forms and throws the counter.
+Imperial College London, Dyson School of Design Engineering, DESE50004 Physical
+Computing (Gizmo), Group 21: Ozan Kardes (software, electronics) and Xavier Goff
+(mechanism, CAD).
 
-## Architecture
+**Demo build:** tag `demo-v3` (merged into `master`). Earlier known-good builds:
+`demo-v1`, `demo-v2`, and `demo-fallback`.
 
-Everything runs in Python on a Raspberry Pi 5. Training happens offline on a laptop.
+## Final build
+
+Everything runs in Python on a Raspberry Pi 5.
 
 ```
- PS3 Eye camera              PS3 Eye mic array / USB mic
- (120 fps, 320x240)          "rock, paper, scissors, shoot"
-        │ frames                        │ audio
-        ▼                               ▼
-┌───────────────────────────────────────────────────────────┐
-│ Raspberry Pi 5 (Python)                                   │
-│                                                           │
-│  vision/                  audio/                          │
-│  capture → preprocess →   cadence / onset detection       │
-│  model inference                                          │
-│        │ predicted throw        │ "shoot" timing          │
-│        └──────────┬─────────────┘                         │
-│                   ▼                                       │
-│  control/  state machine:                                 │
-│            idle → listening → armed → throwing → result   │
-│            servo driver (hardware PWM on GPIO)            │
-└───────────────────┬───────────────────────────────────────┘
-        ▲           │ PWM
-        │           ▼
-        │      Servos → hand ◀── separate 5V 3A supply (shared ground)
-        │ exported model
-┌─────────────────────────┐
-│ Laptop (Python)         │
-│ offline training        │
-└─────────────────────────┘
+ Sensor glove (worn by the player)                 Robot hand
+ ┌──────────────────────────────┐   I2C bus 2    ┌───────────────────────────────┐
+ │ 2 flex sensors (index, ring) │───────────────▶│ Raspberry Pi 5                │
+ │   → ADS1115 ADC (0x48)       │                │  pi/glove/   shape + pump beat│
+ │ MPU-6500 IMU (0x68)          │                │  pi/fusion.py  decision       │
+ └──────────────────────────────┘                │  pi/main.py    game loop      │
+                                                 │  pi/control/   hand moves     │
+                                                 │  pi/display/   OLED screens   │
+                                                 └──────────────┬────────────────┘
+                                                      I2C bus 1 │
+                                   ┌────────────────────────────┴───────┐
+                                   ▼                                    ▼
+                        PCA9685 PWM board (0x40)            SSD1306 OLED (0x3C)
+                        → 7 servos: 5 fingers, wrist, elbow
 ```
 
-Power: the Pi runs on its own supply; the servos run on a separate 5V 3A supply
-with a shared ground. A PCA9685 PWM board is the fallback if GPIO PWM timing
-proves messy.
+- **Reading the throw:** the flex sensors tell rock, paper and scissors apart
+  (index bent + ring straight is "unknown" and never acted on). Paper and scissors
+  are read about 200 ms before SHOOT; rock only at SHOOT, so the hand commits to
+  rock early and may correct once.
+- **Timing:** the IMU counts the player's arm pumps; three pumps set the beat and
+  SHOOT is predicted one beat after the third (`pi/glove/pump.py`).
+- **Power:** the Pi and the servos run from separate USB-C outputs of one power
+  bank, grounds joined. The servos go through the DSDE power board (2 A limit)
+  into the PCA9685's V+; they never draw from the Pi's 5 V pins.
+- **Camera:** a camera model (`pi/vision/`, `training/`) was built and tested
+  leave-one-person-out at 48 %, below our pre-set bar, so the final build runs
+  with `--vision off`. The code is kept as the explored route.
+- Design decisions and the reasons for them: `DECISIONS.md`.
 
 ## Repo map
 
-| Folder       | Purpose                                              |
-|--------------|------------------------------------------------------|
-| `pi/vision/` | Capture, preprocessing, inference                    |
-| `pi/audio/`  | Cadence / onset detection                            |
-| `pi/control/`| State machine, decision policies, hand interface     |
-| `pi/display/`| The robot's OLED: driver (`oled.py`) and what it shows (`screen.py`) |
-| `deploy/`    | Start the game on boot on the Pi, no laptop: `run_demo.sh` (the flags), the systemd service, install/uninstall (`deploy/README.md`) |
-| `pi/tests/`  | Unit and contract tests                              |
-| `training/`  | Dataset loader, model, train/eval, export            |
-| `tools/`     | Data logger, labelling, latency measurement; `mirror_hand.py`: the real hand copies (or with `--counter` beats) the glove live, `python3 tools/mirror_hand.py --pid p01 [--counter] [--dry-run]` |
-| `data/`      | Raw data (gitignored except `data/sample/`)          |
-| `results/`   | Plots and measurement outputs                        |
-| `AI_USE.md`  | Log of AI tool use                                   |
-| `DECISIONS.md` | Design decision log                                |
+| Folder | Purpose |
+|---|---|
+| `pi/main.py` | Game loop: the state machine, ties everything together |
+| `pi/glove/` | Glove drivers (ADS1115, MPU-6500), flex → shape, IMU pump/beat detection, beckon gesture |
+| `pi/fusion.py` | One decision with a confidence score (glove, or glove + camera) |
+| `pi/control/` | PCA9685 driver, hand poses and calibration, the hand's moves, policies |
+| `pi/display/` | The robot's OLED: driver (`oled.py`) and what it shows (`screen.py`) |
+| `pi/config.py`, `pi/clock.py` | All tunable numbers; one shared clock for all timing |
+| `pi/tests/` | Unit and contract tests; every hardware part has a fake, so they run on a laptop |
+| `pi/vision/`, `pi/audio/` | Camera model and chant detection: explored, not used in the final build |
+| `deploy/` | Start the game on boot on the Pi: `run_demo.sh` (the flags), the systemd service, install/uninstall (`deploy/README.md`) |
+| `training/` | Offline camera-model training and leave-one-person-out evaluation |
+| `tools/` | Calibration (`servo_jog.py`, `calibrate_palm.py`), live views (`glove_live.py`, `imu_live.py`), `fake_game.py`, `mirror_hand.py`, evaluation (`pump_eval.py`) and the portfolio plots (`plot_*.py`) |
+| `data/`, `results/` | Sample data and measurement outputs (raw recordings are not in the repo) |
+| `DECISIONS.md` | Design decision log |
 
 ## Setup
 
-TODO
+On the Pi (Raspberry Pi OS, Python 3):
+
+    sudo raspi-config                      # Interface Options → enable I2C
+    echo "dtoverlay=i2c2-pi5,pins_4_5" | sudo tee -a /boot/firmware/config.txt   # glove on bus 2 (GPIO4 SCL, GPIO5 SDA)
+    sudo reboot
+    pip install -r pi/requirements.txt
+
+Check the parts: `i2cdetect -y 1` should show 0x40 and 0x3C, `i2cdetect -y 2`
+0x48 and 0x68. Calibrate the servos with `tools/servo_jog.py` and the glove with
+`tools/glove_live.py` / `tools/calibrate_palm.py`.
+
+Run the demo (or install it to start on boot, `deploy/README.md`):
+
+    bash deploy/run_demo.sh
+
+which runs
+
+    python3 pi/main.py --vision off --glove live --glove-pid p01 --beats imu --start duel --hand real --oled ssd1306 --quiet
+
+On a laptop, with no hardware, the tests and the fake game run as below.
 
 ## How to run
 
@@ -121,7 +146,7 @@ venv active:
 | `--policy` | `hold` (read the throw as it forms), `fixed` | `hold` |
 | `--play-test` | ask what you threw after each round and score the camera (`pi/control/README.md`, "Play test") | off |
 | `--person` | participant ID for `--play-test`, e.g. `p01` | – |
-| `--glove` | `off`, `fake` (the fake glove plays throws by itself), `live` (the ADS1115 on I2C bus 1), fused with the camera (`pi/control/README.md`, "Camera + glove") | `off` |
+| `--glove` | `off`, `fake` (the fake glove plays throws by itself), `live` (the ADS1115 on I2C bus 2), fused with the camera (`pi/control/README.md`, "Camera + glove") | `off` |
 | `--glove-pid` | whose glove calibration (`data/glove_calib/<pid>.json`); needed for `live` | the fake glove's own volts |
 | `--cue` | `on`: on each beat the game counts, ROCK / PAPER / SCISSORS as one big line with a beep (`\a`; over SSH it plays on the laptop), SHOOT! when the clock reaches the predicted SHOOT time, and after each round the result in plain words, e.g. `YOU: rock   HAND: paper   -> HAND WINS` (`pi/control/cue.py`). With `--beats metronome`, also READY two beats before each beat 1 (the first round starts two beats after the game does); `off` | `on` with `--beats metronome`, else `off` |
 | `--count-start` | `--beats imu` with `--start fist`/`duel`: after the fist, beat 1 is the first pump after the arm is lifted (`lift`: s = −accel y below −0.15 g for 10 ms, the top of the upward swing; a dip before that is logged and ignored; with no lift within 2 s, the first dip), or the first dip at all (`immediate`, the old way). Measured on the pump logs: `pi/glove/pump.py` | `lift` |
