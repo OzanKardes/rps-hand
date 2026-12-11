@@ -8,8 +8,13 @@
 #
 # sounddevice needs PortAudio on the Pi:
 #   sudo apt install libportaudio2
+# The voice trigger (audio/cadence.py) needs only these two; --record and
+# --file use Python's built-in wave module.
 numpy
 sounddevice
-# Servo PWM – keep whichever is chosen:
+# Servos: the PCA9685 board over I2C (control/pca9685.py), and the OLED (display/)
+smbus2
+# The OLED's pictures (display/); its font: sudo apt install fonts-dejavu-core
+Pillow
+# GPIO – not imported yet; for the PCA9685's OE pin and buttons:
 gpiozero
-rpi-hardware-pwm

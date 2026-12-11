@@ -27,11 +27,13 @@ env/
 *.onnx
 *.tflite
 
-# Data: ignore everything except data/README.md and data/sample/
+# Data: ignore everything (raw clips included) except the files re-included below
 data/**
 !data/README.md
 !data/sample/
 !data/sample/**
+!data/label_corrections.csv
+!data/hand_marks.csv
 
 # Environment files / secrets
 .env
@@ -47,3 +49,4 @@ Thumbs.db
 *.ckpt
 *.h5
 *.wav
+!pi/vision/model_hog_lr.npz

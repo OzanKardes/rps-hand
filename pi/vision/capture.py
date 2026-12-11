@@ -18,8 +18,8 @@ import cv2
 DEFAULT_CONTROLS = {
     "auto_exposure": 1,          # 1 = manual exposure
     "gain_automatic": 0,         # 0 = manual gain
-    "exposure": 30,
-    "gain": 20,
+    "exposure": 60,              # 4 Dec: was 30; 60 with the lamp + white background, still sharp
+    "gain": 63,                  # 4 Dec: was 20; 63 is the maximum
     "power_line_frequency": 1,   # 1 = 50 Hz (UK mains), avoids light flicker
 }
 
